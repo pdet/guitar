@@ -28,7 +28,8 @@ beats where you leave them out. Below you see how to hold the chord and which on
 
 **Play your own songs.** Add an MP3 and the game works out the chords, the tune, the tempo and the
 strumming pattern. Play along with the recording, slow it down, practice one part at a time, change the
-pattern, or use a capo to get easier chords. Paste the lyrics and they follow the music.
+pattern, or use a capo to get easier chords. Paste the lyrics or search for them, and they follow the
+music.
 
 **Play left-handed.** One switch in the settings turns everything around.
 
@@ -58,4 +59,5 @@ the game filters its own sound out of what it hears.
 **It does not hear you on a Mac?** Open the microphone menu in the menu bar and choose Standard. Voice
 Isolation removes guitars.
 
-Everything happens on your computer. Your playing is not recorded, and your songs are not uploaded.
+Everything happens on your computer. Your playing is not recorded, and your songs are not uploaded. Only
+when you search for lyrics, the title and artist you typed go to [lrclib.net](https://lrclib.net).

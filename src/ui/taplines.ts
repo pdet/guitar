@@ -1,26 +1,27 @@
 import type { AudioEngine } from '../audio/engine';
-import type { LyricLine } from '../import/lyrics';
+import { applyTaps, type LyricLine } from '../import/lyrics';
 import { button, h } from './dom';
 
 /** Plays the song while the player taps at the start of every line. Resolves with the timed lines, or null when given up. */
 export function tapLines(audio: AudioEngine, recording: AudioBuffer, lines: LyricLine[]): Promise<LyricLine[] | null> {
   return new Promise((resolve) => {
     const times: number[] = [];
+    const sung = lines.filter((l) => l.text);
     const track = audio.track();
     let zero = 0;
     const before = h('p', { class: 'tap-old' });
     const now = h('p', { class: 'tap-now', 'aria-live': 'polite' });
     const after = h('p', { class: 'tap-old' });
     const draw = () => {
-      before.textContent = lines[times.length - 1]?.text ?? '';
-      now.textContent = lines[times.length]?.text ?? 'That was the last line.';
-      after.textContent = lines[times.length + 1]?.text ?? '';
-      tapper.disabled = !zero || times.length >= lines.length;
+      before.textContent = sung[times.length - 1]?.text ?? '';
+      now.textContent = sung[times.length]?.text ?? 'That was the last line.';
+      after.textContent = sung[times.length + 1]?.text ?? '';
+      tapper.disabled = !zero || times.length >= sung.length;
       undo.disabled = !times.length;
       done.disabled = !times.length;
     };
     const tap = () => {
-      if (!zero || times.length >= lines.length) return;
+      if (!zero || times.length >= sung.length) return;
       times.push(Math.max(0, audio.now - zero - audio.outputDelay));
       draw();
     };
@@ -37,11 +38,7 @@ export function tapLines(audio: AudioEngine, recording: AudioBuffer, lines: Lyri
       times.pop();
       draw();
     });
-    const done = button('Done', () => {
-      // Lines nobody tapped follow at the usual distance.
-      const usual = times.length > 1 ? (times.at(-1)! - times[0]!) / (times.length - 1) : 4;
-      finish(lines.map((l, i) => ({ text: l.text, at: times[i] ?? Math.min(recording.duration, times.at(-1)! + usual * (i - times.length + 1)) })));
-    });
+    const done = button('Done', () => finish(applyTaps(lines, times, recording.duration)));
     const finish = (result: LyricLine[] | null) => {
       answer = result;
       dialog.close();
@@ -52,6 +49,7 @@ export function tapLines(audio: AudioEngine, recording: AudioBuffer, lines: Lyri
       { class: 'sign settings tap', 'aria-label': 'Tap the lines in time' },
       h('h2', {}, 'Tap the lines in time'),
       h('p', {}, 'Press the button, or the space bar, at the moment each line begins.'),
+      lines.some((l) => l.at !== null) ? h('p', {}, 'You can stop after a line or two. The rest then moves along with them.') : null,
       h('div', { class: 'tap-lines' }, before, now, after),
       h('div', { class: 'tap-main' }, start, tapper),
       h('div', { class: 'actions' }, button('Cancel', () => finish(null)), undo, done),

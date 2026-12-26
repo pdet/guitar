@@ -10,6 +10,7 @@ import { saved } from '../progress';
 import type { Stage } from '../scene/stage';
 import { keepFocus } from './focus';
 import { button, flames, h } from './dom';
+import { clock, findLyrics } from './findlyrics';
 import { LessonRunner } from './lesson';
 import type { Piece } from './play';
 import { besideCard, clearPreview, showPreview } from './preview';
@@ -30,7 +31,6 @@ const CLEAR = 0.4;
 const BARS_PER_PART = 8;
 
 const keyOf = (song: Song) => `song-${song.id}`;
-const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
 
 interface Choice {
   part: Part;
@@ -306,11 +306,30 @@ export class SongBook {
     again.hidden = song.version === ANALYSIS;
     again.append(h('p', {}, 'Since you added this song I have learned to hear tempo, chords and strumming much better.'), button('Listen again', () => void listenAgain(), 'primary'));
 
-    const text = h('textarea', { rows: 6, 'aria-label': 'Words of the song', placeholder: 'Paste the words here. A chord sheet, with chords above the words, finds its place in the song by itself. So does an .lrc file.' });
+    const text = h('textarea', { rows: 6, 'aria-label': 'Words of the song', placeholder: 'Paste the words here. A chord sheet, with chords above the words, finds its place in the song by itself. So does an .lrc file.', on: { paste: () => look.replaceChildren() } });
+    const look = h('p');
+    /** What was in the box before a found version took its place, and that version. */
+    let own = '';
+    let given = '';
+    const find = findLyrics(() => song, (found, remark) => {
+      if (text.value !== given) own = text.value;
+      text.value = found;
+      given = text.value;
+      look.replaceChildren(remark, ...(own ? [' ', h('button', { class: 'link', type: 'button', on: { click: () => {
+        text.value = own;
+        look.replaceChildren();
+        text.focus();
+      } } }, 'Bring back your own words')] : []));
+      adding.open = true;
+      wordsTitle.focus();
+      words.scrollIntoView({ block: 'nearest' });
+    });
+    const adding = h('details', { name: 'words' }, wordsTitle, words);
     const drawWords = () => {
       const lines = song.lyrics ?? [];
       const loose = lines.some((l) => l.at === null);
-      wordsTitle.textContent = lines.length ? `Lyrics, ${lines.length} lines${loose ? ', not in time yet' : ''}` : 'Add lyrics';
+      find.hidden = lines.length > 0;
+      wordsTitle.textContent = lines.length ? `Lyrics, ${lines.filter((l) => l.text).length} lines${loose ? ', not in time yet' : ''}` : 'Add lyrics';
       const move = (by: number) => update({ ...song, lyrics: lines.map((l) => ({ ...l, at: l.at === null ? null : Math.max(0, l.at + by) })) });
       words.replaceChildren(
         ...(lines.length
@@ -318,11 +337,11 @@ export class SongBook {
               h('p', {}, loose ? 'These words have no times. Play the song once and tap at the start of every line.' : 'The words show up while you play. If they are not quite in time, tap them along with the song once.'),
               h('div', { class: 'fixes' }, button('Tap the lines in time', () => void tap(), loose ? 'primary' : 'plain'), ...(loose ? [] : [button('Half a second earlier', () => move(-0.5)), button('Half a second later', () => move(0.5))]), button('Remove the words', () => {
                 const { lyrics: _, ...rest } = song;
-                text.value = '';
+                text.value = look.textContent = '';
                 update(rest);
               })),
             ]
-          : [text, h('div', { class: 'fixes' }, button('Use these words', () => {
+          : [look, text, h('div', { class: 'fixes' }, button('Use these words', () => {
               const timed = timeLyrics(text.value, song);
               if (timed.length) update({ ...song, lyrics: timed });
               else text.focus();
@@ -398,7 +417,7 @@ export class SongBook {
     const play = button('Play', () => void go('play'), 'primary');
     const listen = button('Listen', () => void go('listen'));
 
-    body.append(again, options, pattern, h('details', {}, wordsTitle, words), h('details', {}, h('summary', {}, 'Beats or bars sound off?'), fixes), note, grid);
+    body.append(again, options, pattern, h('div', { class: 'get-words' }, adding, find), h('details', {}, h('summary', {}, 'Beats or bars sound off?'), fixes), note, grid);
     this.ui.replaceChildren(
       h(
         'section',

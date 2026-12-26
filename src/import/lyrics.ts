@@ -74,7 +74,7 @@ export function readSheet(source: string): SheetLine[] {
     const inline: SheetLine['chords'] = [];
     let text = '';
     let last = 0;
-    for (const m of row.matchAll(/\[([^\]]+)\]/g)) {
+    for (const m of row.matchAll(/\[([^[\]]+)\]/g)) {
       if (!CHORD.test(m[1]!)) continue;
       text += row.slice(last, m.index);
       inline.push({ name: m[1]!, column: text.length });
@@ -198,4 +198,26 @@ function settle(starts: (number | null)[], end: number): number[] {
   });
   for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i]!, out[i - 1]!);
   return out;
+}
+
+/**
+ * Lines with the times the player tapped, one for each line that has words. The lines after the last tap keep
+ * their distance to it if they had times, and follow at the usual pace if not.
+ */
+export function applyTaps(lines: LyricLine[], taps: number[], end: number): LyricLine[] {
+  const last = taps.at(-1)!;
+  const usual = taps.length > 1 ? (last - taps[0]!) / (taps.length - 1) : 4;
+  let tapped = 0;
+  let shift = 0;
+  let after = 0;
+  return lines.flatMap(({ text, at }) => {
+    if (tapped < taps.length) {
+      // The end of a line, where the next one was tapped anyway.
+      if (!text) return [];
+      const tap = taps[tapped++]!;
+      shift = tap - (at ?? 0);
+      return [{ text, at: tap }];
+    }
+    return [{ text, at: Math.min(end, at === null ? last + usual * ++after : at + shift) }];
+  });
 }
