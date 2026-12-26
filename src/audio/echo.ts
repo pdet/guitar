@@ -215,10 +215,9 @@ export class EchoCanceller {
 function roomResponse(ref: Float64Array, mic: Float64Array, taps: number): Float64Array {
   const size = 2 ** Math.ceil(Math.log2(ref.length + taps));
   const fft = new FFT(size);
-  const spectrum = (x: Float64Array) => {
-    const re = new Float64Array(size);
-    const im = new Float64Array(size);
-    re.set(x);
+  const spectrum = (x: Float64Array, re = new Float64Array(size), im = new Float64Array(size)) => {
+    re.fill(0).set(x);
+    im.fill(0);
     fft.forward(re, im);
     return { re, im };
   };
@@ -233,8 +232,9 @@ function roomResponse(ref: Float64Array, mic: Float64Array, taps: number): Float
 
   // Frequencies that were never played cannot be learned: keep those at zero.
   const caution = 2e-3 * ref.reduce((sum, v) => sum + v * v, 1e-9);
+  const [re, im] = [new Float64Array(size), new Float64Array(size)];
   const apply = (h: Float64Array) => {
-    const { re, im } = spectrum(h);
+    spectrum(h, re, im);
     for (let k = 0; k < size; k++) {
       re[k]! *= power[k]!;
       im[k]! *= power[k]!;

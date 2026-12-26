@@ -13,6 +13,8 @@ const TOP = 98;
 const NOTES = HIGH - LOW + 1;
 const BINS = TOP - LOW + 1;
 const OVERTONES = [1, 0.75, 0.55, 0.4, 0.3, 0.22, 0.16];
+/** The tones that `noteColours` measures. */
+export const CHORD_TONES = Array.from({ length: BINS }, (_, b) => midiToFreq(LOW + b));
 
 /** How much a tone `df` Hz away from the measured frequency still shows (Hann window of `seconds`). */
 function spill(df: number, seconds: number) {
@@ -22,7 +24,13 @@ function spill(df: number, seconds: number) {
   return x > 4 ? 0 : Math.abs(Math.sin(Math.PI * x) / (Math.PI * x * (1 - x * x)));
 }
 
-const templates = new Map<number, Float64Array[]>();
+/** How strongly one note shows in the bins where it shows at all. */
+interface Template {
+  bins: number[];
+  levels: Float64Array;
+}
+
+const templates = new Map<number, Template[]>();
 function templatesFor(seconds: number) {
   const key = Math.round(seconds * 200);
   let t = templates.get(key);
@@ -37,7 +45,8 @@ function templatesFor(seconds: number) {
         });
       }
       const size = Math.sqrt(row.reduce((s, v) => s + v * v, 0));
-      return row.map((v) => v / size);
+      const bins = [...row.keys()].filter((b) => row[b]! > 0);
+      return { bins, levels: Float64Array.from(bins, (b) => row[b]! / size) };
     });
     templates.set(key, t);
   }
@@ -47,16 +56,20 @@ function templatesFor(seconds: number) {
 /** Strength of the twelve note names (C first), the strongest being 1. `level(freq)` measures the sound. */
 export function noteColours(level: (freq: number) => number, seconds: number): number[] {
   const t = templatesFor(seconds);
-  const heard = Float64Array.from({ length: BINS }, (_, b) => Math.sqrt(level(midiToFreq(LOW + b))));
+  const heard = Float64Array.from(CHORD_TONES, (f) => Math.sqrt(level(f)));
   const mix = new Float64Array(NOTES).fill(0.1);
-  const want = t.map((row) => row.reduce((s, v, b) => s + v * heard[b]!, 0));
+  const want = t.map(({ bins, levels }) => levels.reduce((s, v, i) => s + v * heard[bins[i]!]!, 0));
   const model = new Float64Array(BINS);
   for (let round = 0; round < 40; round++) {
     model.fill(1e-9);
-    for (let n = 0; n < NOTES; n++) if (mix[n]! > 1e-6) for (let b = 0; b < BINS; b++) model[b]! += mix[n]! * t[n]![b]!;
     for (let n = 0; n < NOTES; n++) {
+      const { bins, levels } = t[n]!;
+      if (mix[n]! > 1e-6) for (let i = 0; i < bins.length; i++) model[bins[i]!]! += mix[n]! * levels[i]!;
+    }
+    for (let n = 0; n < NOTES; n++) {
+      const { bins, levels } = t[n]!;
       let has = 1e-9;
-      for (let b = 0; b < BINS; b++) has += t[n]![b]! * model[b]!;
+      for (let i = 0; i < bins.length; i++) has += levels[i]! * model[bins[i]!]!;
       mix[n]! *= want[n]! / (has + SPARSE * want[n]!);
     }
   }

@@ -2,7 +2,8 @@ import { freqToMidi, midiToFreq } from '../music';
 import { lowPass } from './dsp';
 import { EchoCanceller, LEAK_DB } from './echo';
 import { LISTEN_CEILING } from './sounds';
-import { chordHeard, chordMatches, noteColours } from './strum';
+import { CHORD_TONES, chordHeard, chordMatches, noteColours } from './strum';
+import { hann, Tones } from './tones';
 
 /**
  * Listens to a mono microphone stream and reports two things:
@@ -22,6 +23,8 @@ import { chordHeard, chordMatches, noteColours } from './strum';
 export const MIN_MIDI = 38;
 export const MAX_MIDI = 79;
 const HARMONICS = [1, 0.9, 0.75, 0.6, 0.45, 0.35];
+/** Halfway between the harmonics. */
+const BETWEEN = [0.5, 1.5, 2.5];
 const TOP_TONE = 103;
 
 export interface PitchFrame {
@@ -215,15 +218,18 @@ export class Detector {
   private readonly ring: Float32Array;
   private readonly echoRing: Float32Array;
   private written = 0; // half-rate samples written to the rings
+  private echoUntil = 0; // ... when the app was last heard
   private originFrame: number | null = null;
   private inputFrames = 0;
 
   private readonly fir: Float32Array;
+  private readonly faintTones: Tones;
+  private readonly pluckTones: Tones;
+  private readonly chordTones: Tones;
   private readonly micLine: Decimator;
   private readonly refLine: Decimator;
   private readonly micBlock = new Float32Array(BLOCK);
   private readonly refBlock = new Float32Array(BLOCK);
-  private fill = 0;
   private readonly canceller = new EchoCanceller(BLOCK);
   private readonly refDelay: Float32Array;
   private refDelayAt = 0;
@@ -284,6 +290,12 @@ export class Detector {
     this.refDelay = new Float32Array(Math.floor(outputDelay * this.halfRate) + 1);
     this.brightMic.tune(BRIGHT.from / this.halfRate);
     this.brightEcho.tune(BRIGHT.from / this.halfRate);
+    const tones = (from: number, to: number, multiples = [1]) =>
+      Array.from({ length: to - from + 1 }, (_, i) => multiples.map((h) => h * midiToFreq(from + i))).flat();
+    this.faintTones = new Tones(tones(FAINT_LOW, MAX_MIDI, [1, 2, 3]), this.halfRate);
+    const multiples = [...HARMONICS.map((_, i) => i + 1), ...BETWEEN];
+    this.pluckTones = new Tones([...tones(MIN_MIDI, MAX_MIDI, multiples), ...tones(MIN_MIDI, TOP_TONE)], this.halfRate);
+    this.chordTones = new Tones(CHORD_TONES, this.halfRate);
   }
 
   /**
@@ -298,17 +310,8 @@ export class Detector {
     }
     for (let i = 0; i < block.length; i++) {
       this.inputFrames++;
-      const r = this.refLine.push(ref ? ref[i]! : 0);
-      const m = this.micLine.push(block[i]!);
-      if (m === null) continue;
-      this.micBlock[this.fill] = m;
-      this.highBlock[this.fill] = this.micLine.centre - m;
-      this.refHighAcc += (this.refLine.centre - r!) ** 2;
-      const d = this.refDelay;
-      d[this.refDelayAt] = r!;
-      this.refDelayAt = (this.refDelayAt + 1) % d.length;
-      this.refBlock[this.fill] = d[this.refDelayAt]!;
-      if (++this.fill === BLOCK) this.takeBlock(events);
+      this.refLine.push(ref ? ref[i]! : 0);
+      if (this.micLine.push(block[i]!)) this.takeBlock(events);
     }
     return events;
   }
@@ -331,7 +334,15 @@ export class Detector {
   }
 
   private takeBlock(events: DetectorEvent[]) {
-    this.fill = 0;
+    this.micBlock.set(this.micLine.low);
+    this.highBlock.set(this.micLine.high);
+    for (let i = 0; i < BLOCK; i++) {
+      this.refHighAcc += this.refLine.high[i]! ** 2;
+      const d = this.refDelay;
+      d[this.refDelayAt] = this.refLine.low[i]!;
+      this.refDelayAt = (this.refDelayAt + 1) % d.length;
+      this.refBlock[i] = d[this.refDelayAt]!;
+    }
     this.recording?.push({ mic: this.micBlock.slice(), ref: this.refBlock.slice() });
     this.canceller.process(this.micBlock, this.refBlock);
     if (this.refHighAcc / BLOCK > 1e-7) this.tickUntil = this.now + this.refDelay.length / this.halfRate + 0.35;
@@ -343,6 +354,7 @@ export class Detector {
       this.ring[at] = x;
       this.echoRing[at] = echo[i]!;
       this.written++;
+      if (echo[i] !== 0) this.echoUntil = this.written;
 
       // Pre-emphasis: a pick attack is bright, a ringing string is not.
       const hp = x - 0.9 * this.prevSample;
@@ -452,13 +464,10 @@ export class Detector {
   }
 
   private findFaintAttack() {
-    const w = hann(this.latest(FAINT_WINDOW));
-    const own = this.slice(this.written - FAINT_WINDOW, FAINT_WINDOW, this.echoRing);
-    const echo = own.some((v) => v !== 0) ? hann(own) : null;
-    const level = (f: number) => {
-      const a = goertzel(w, f, this.halfRate);
-      return echo ? Math.max(0, a - 2 * ECHO_LEFTOVER * goertzel(echo, f, this.halfRate)) : a;
-    };
+    const sound = this.faintTones.in(this.latest(FAINT_WINDOW));
+    const from = this.written - FAINT_WINDOW;
+    const echo = this.echoUntil > from ? this.faintTones.in(this.slice(from, FAINT_WINDOW, this.echoRing)) : null;
+    const level = (f: number) => (echo ? Math.max(0, sound(f) - 2 * ECHO_LEFTOVER * echo(f)) : sound(f));
     const now = new Float32Array(MAX_MIDI - FAINT_LOW + 1);
     for (let i = 0; i < now.length; i++) {
       const f = midiToFreq(FAINT_LOW + i);
@@ -562,12 +571,9 @@ export class Detector {
     const sound = this.window(time + span.from, time + span.at);
     const echo = this.window(time + span.from, time + span.at, this.echoRing);
     const echoing = echo.some((v) => v !== 0);
-    const w = hann(sound);
-    const we = hann(echo);
-    const level = (f: number) => {
-      const a = goertzel(w, f, this.halfRate);
-      return echoing ? Math.max(0, a - ECHO_LEFTOVER * goertzel(we, f, this.halfRate)) : a;
-    };
+    const heard = this.chordTones.in(sound);
+    const own = echoing ? this.chordTones.in(echo) : null;
+    const level = (f: number) => (own ? Math.max(0, heard(f) - ECHO_LEFTOVER * own(f)) : heard(f));
     return {
       type: 'strum',
       id,
@@ -584,16 +590,19 @@ export class Detector {
     const after = this.window(time + span.from, time + span.at);
     const length = after.length / this.halfRate;
     const before = this.window(time - 0.008 - length, time - 0.008);
-    const echo = hann(this.window(time + span.from, time + span.at, this.echoRing));
-    const echoing = echo.some((v) => v !== 0);
+    const echo = this.window(time + span.from, time + span.at, this.echoRing);
+    const fadedEcho = hann(echo);
+    const echoing = fadedEcho.some((v) => v !== 0);
     const { freq, clarity } = pitchOf(after, this.halfRate);
 
     const gained: number[] = [];
     const rise: number[] = [];
     const present: number[] = [];
     let loudest = 1e-9;
-    const wa = hann(after);
-    const wb = hann(before);
+    const now = this.pluckTones.in(after);
+    const then = this.pluckTones.in(before);
+    // Whatever is left of the app's own notes must not count as the guitar's.
+    const own = echoing ? this.pluckTones.in(echo) : null;
     let top = 1e-9;
     for (let m = MIN_MIDI; m <= MAX_MIDI; m++) {
       const f0 = midiToFreq(m);
@@ -606,10 +615,8 @@ export class Detector {
       let all = 0;
       let allOdd = 0;
       for (let h = 1; h <= HARMONICS.length; h++) {
-        let a = goertzel(wa, h * f0, this.halfRate);
-        // Whatever is left of the app's own notes must not count as the guitar's.
-        if (echoing) a = Math.max(0, a - ECHO_LEFTOVER * goertzel(echo, h * f0, this.halfRate));
-        const b = goertzel(wb, h * f0, this.halfRate);
+        const a = own ? Math.max(0, now(h * f0) - ECHO_LEFTOVER * own(h * f0)) : now(h * f0);
+        const b = then(h * f0);
         amps.push([a, b]);
         strongest = Math.max(strongest, a);
         const gain = Math.max(0, a - 0.95 * b) * HARMONICS[h - 1]!;
@@ -625,9 +632,9 @@ export class Detector {
       // A note an octave too high leaves energy unexplained halfway between its harmonics.
       let between = 0;
       let allBetween = 0;
-      for (const h of [0.5, 1.5, 2.5]) {
-        const a = goertzel(wa, h * f0, this.halfRate);
-        between += Math.max(0, a - 0.95 * goertzel(wb, h * f0, this.halfRate));
+      for (const h of BETWEEN) {
+        const a = now(h * f0);
+        between += Math.max(0, a - 0.95 * then(h * f0));
         allBetween += a;
       }
       score *= 1 / (1 + (2 * between) / (sum + 1e-9));
@@ -642,9 +649,9 @@ export class Detector {
     const grown: number[] = [];
     for (let m = MIN_MIDI; m <= TOP_TONE; m++) {
       const f = midiToFreq(m);
-      const a = Math.max(0, goertzel(wa, f, this.halfRate) - (echoing ? ECHO_LEFTOVER * goertzel(echo, f, this.halfRate) : 0));
+      const a = Math.max(0, now(f) - (own ? ECHO_LEFTOVER * own(f) : 0));
       tones.push(a);
-      grown.push(a / (goertzel(wb, f, this.halfRate) + 1e-6));
+      grown.push(a / (then(f) + 1e-6));
     }
     const strongestTone = Math.max(1e-9, ...tones);
     return {
@@ -656,7 +663,7 @@ export class Detector {
       pitch: freq === null ? null : freqToMidi(freq),
       clarity,
       level: levelOf(after),
-      ownLevel: echoing ? levelOf(echo) : -120,
+      ownLevel: echoing ? levelOf(fadedEcho) : -120,
       gained: gained.map((g) => g / top),
       rise,
       present: present.map((p) => p / loudest),
@@ -676,8 +683,12 @@ export class Detector {
     const ownLevel = levelOf(echo.subarray(size - 1024));
     let ownShare = 0;
     if (freq !== null && ownLevel > -100) {
-      const tone = (x: Float32Array) => goertzel(x, freq, this.halfRate) + goertzel(x, 2 * freq, this.halfRate) + goertzel(x, 3 * freq, this.halfRate);
-      ownShare = Math.min(1, (2 * ECHO_LEFTOVER * tone(hann(echo))) / (tone(hann(w)) + 1e-9));
+      const tones = new Tones([freq, 2 * freq, 3 * freq], this.halfRate);
+      const tone = (x: Float32Array) => {
+        const strength = tones.in(x);
+        return strength(freq) + strength(2 * freq) + strength(3 * freq);
+      };
+      ownShare = Math.min(1, (2 * ECHO_LEFTOVER * tone(echo)) / (tone(w) + 1e-9));
     }
     return { type: 'frame', time: this.now, level, freq, clarity, ownLevel, ownShare, notes: this.notes.at(-1) ?? new Float32Array(MAX_MIDI - FAINT_LOW + 1) };
   }
@@ -696,9 +707,10 @@ export class Detector {
   private slice(start: number, size: number, ring = this.ring) {
     const out = new Float32Array(size);
     const n = ring.length;
-    for (let i = 0; i < size; i++) {
-      const at = start + i;
-      if (at >= 0 && at < this.written && at >= this.written - n) out[i] = ring[at % n]!;
+    const end = Math.min(start + size, this.written);
+    for (let at = Math.max(0, start, this.written - n), next; at < end; at = next) {
+      next = Math.min(end, at + n - (at % n));
+      out.set(ring.subarray(at % n, (at % n) + next - at), at - start);
     }
     return out;
   }
@@ -871,6 +883,32 @@ export function pluckHeard(p: Pluck): number | null {
 
 // ---------------------------------------------------------------------------
 
+/** What `x` has in common with itself `tau` samples later, for the first `count` values of tau. Four take little longer than one. */
+function autocorrelation(x: Float32Array, count: number): Float64Array {
+  const n = x.length;
+  // Silence behind the end, so that all four can run equally far.
+  const y = new Float32Array(n + 4);
+  y.set(x);
+  const out = new Float64Array(count + 3);
+  for (let tau = 0; tau < count; tau += 4) {
+    let [r0, r1, r2, r3] = [0, 0, 0, 0];
+    let [a, b, c] = [y[tau]!, y[tau + 1]!, y[tau + 2]!];
+    for (let i = 0, end = n - tau; i < end; i++) {
+      const v = y[i]!;
+      const d = y[i + tau + 3]!;
+      r0 += v * a;
+      r1 += v * b;
+      r2 += v * c;
+      r3 += v * d;
+      a = b;
+      b = c;
+      c = d;
+    }
+    out.set([r0, r1, r2, r3], tau);
+  }
+  return out;
+}
+
 /** McLeod pitch method: normalised autocorrelation, first strong peak wins. */
 export function pitchOf(x: Float32Array, rate: number, firstPeak = 0.9): { freq: number | null; clarity: number } {
   const n = x.length;
@@ -881,12 +919,11 @@ export function pitchOf(x: Float32Array, rate: number, firstPeak = 0.9): { freq:
   if (energy / n < 1e-10) return { freq: null, clarity: 0 };
 
   const nsdf = new Float32Array(maxTau + 2);
+  const r = autocorrelation(x, nsdf.length);
   let m = 2 * energy;
   for (let tau = 0; tau <= maxTau + 1; tau++) {
     if (tau > 0) m -= x[tau - 1]! ** 2 + x[n - tau]! ** 2;
-    let r = 0;
-    for (let i = 0, end = n - tau; i < end; i++) r += x[i]! * x[i + tau]!;
-    nsdf[tau] = m > 1e-12 ? (2 * r) / m : 0;
+    nsdf[tau] = m > 1e-12 ? (2 * r[tau]!) / m : 0;
   }
 
   // Collect the highest point of every positive lobe after the first zero crossing.
@@ -921,51 +958,45 @@ function levelOf(x: Float32Array) {
   return 10 * Math.log10(e / x.length + 1e-12);
 }
 
-function hann(x: Float32Array) {
-  const out = new Float32Array(x.length);
-  const k = (2 * Math.PI) / (x.length - 1);
-  for (let i = 0; i < x.length; i++) out[i] = x[i]! * (0.5 - 0.5 * Math.cos(k * i));
-  return out;
-}
-
-function goertzel(x: Float32Array, freq: number, rate: number) {
-  const w = (2 * Math.PI * freq) / rate;
-  const c = 2 * Math.cos(w);
-  let s1 = 0;
-  let s2 = 0;
-  for (let i = 0; i < x.length; i++) {
-    const s0 = x[i]! + c * s1 - s2;
-    s2 = s1;
-    s1 = s0;
-  }
-  return Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - c * s1 * s2)) / x.length;
-}
-
-/** Low-pass filter that returns every second sample. */
+/** Low-pass filter that keeps every second sample, a block at a time. */
 class Decimator {
-  private readonly state: Float32Array;
-  /** The unfiltered input at the filter's centre, for telling what was filtered out. */
-  centre = 0;
-  private at = 0;
-  private skip = false;
+  /** What it lets through, and what it takes away from the samples it keeps. */
+  readonly low = new Float64Array(BLOCK);
+  readonly high = new Float64Array(BLOCK);
+  /** The end of the block before, and then the new one. */
+  private readonly line: Float32Array;
+  private at: number;
 
   constructor(private readonly fir: Float32Array) {
-    this.state = new Float32Array(fir.length);
+    this.line = new Float32Array(fir.length - 1 + BLOCK * DECIMATION);
+    this.at = fir.length - 1;
   }
 
-  push(x: number): number | null {
-    const { state, fir } = this;
-    state[this.at] = x;
-    this.at = this.at + 1 === state.length ? 0 : this.at + 1;
-    this.skip = !this.skip;
-    if (this.skip) return null;
-    this.centre = state[(this.at + (state.length - 1) / 2) % state.length]!;
-    let acc = 0;
-    let p = this.at;
-    for (let k = 0; k < fir.length; k++) {
-      acc += fir[k]! * state[p]!;
-      p = p + 1 === state.length ? 0 : p + 1;
+  /** True when that completes a block. */
+  push(x: number) {
+    this.line[this.at++] = x;
+    if (this.at < this.line.length) return false;
+    this.filter();
+    this.line.copyWithin(0, BLOCK * DECIMATION);
+    this.at = this.fir.length - 1;
+    return true;
+  }
+
+  private filter() {
+    const { fir, line, low, high } = this;
+    const mid = (fir.length - 1) / 2;
+    // Four results in one pass take little longer than one.
+    for (let i = 0; i < BLOCK; i += 4) {
+      let [a, b, c, d] = [0, 0, 0, 0];
+      for (let k = 0, p = (i + 1) * DECIMATION - 1; k < fir.length; k++, p++) {
+        const h = fir[k]!;
+        a += h * line[p]!;
+        b += h * line[p + DECIMATION]!;
+        c += h * line[p + 2 * DECIMATION]!;
+        d += h * line[p + 3 * DECIMATION]!;
+      }
+      low.set([a, b, c, d], i);
     }
-    return acc;
+    for (let i = 0; i < BLOCK; i++) high[i] = line[(i + 1) * DECIMATION - 1 + mid]! - low[i]!;
   }
 }
