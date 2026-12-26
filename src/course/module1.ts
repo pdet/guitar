@@ -8,6 +8,8 @@ export interface GuitarView {
   labels?: ('headstock' | 'pegs' | 'nut' | 'neck' | 'frets' | 'soundhole' | 'bridge')[];
   /** Fingertips to show pressed on the neck. */
   fingers?: { string: StringNo; fret: number; finger: number }[];
+  /** The fret that the label for frets points at. */
+  fret?: number;
   /** Strings to light up. */
   strings?: StringNo[];
 }
@@ -89,7 +91,7 @@ export const MODULE_1: Lesson[] = [
         text: [
           'Strings are numbered from the thinnest. String 1 is the thin, high one. String 6 is the thick, low one.',
           'From thick to thin they are named E, A, D, G, B, E. Try: “Every Acoustic Deserves Good, Bright Evenings.”',
-          'Each string keeps its own color everywhere in this course.',
+          'Each string has its own color, on the neck and in the chord pictures.',
         ],
         guitar: { focus: 'strings', strings: [1, 2, 3, 4, 5, 6] },
       },

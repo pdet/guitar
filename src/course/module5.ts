@@ -48,7 +48,7 @@ export const MODULE_5: Lesson[] = [
     name: 'The rolling wave',
     summary: 'Up the strings and back, without a break.',
     steps: [
-      learn('Up and back', 'Thumb, index, middle, ring, then the way back.', times(2, pick(ROLL, 'C')), { boxes: ['C'] }),
+      learn('Up and back', 'Thumb, index, middle, ring, middle, ring, middle, index.', times(2, pick(ROLL, 'C')), { boxes: ['C'] }),
       time('Roll on', 'Slow and even beats fast and bumpy. Listen for the quiet notes and bring them up.', pick(ROLL, 'C C Am Am'), 66, { chords: 'C C Am Am' }),
       time('Waves with changes', 'Change chords while the last string still rings.', pick(ROLL, 'C G Am Em C G Am Em'), 72, { chords: 'C G Am Em C G Am Em' }),
     ],
@@ -69,7 +69,7 @@ export const MODULE_5: Lesson[] = [
     summary: 'Two strings at the same moment.',
     steps: [
       tell('Thumb meets finger', ['Until now every note came alone. A pinch plays a low and a high string together: the thumb pushes down while a finger pulls up, as if picking up a coin.', 'On the neck, two gems side by side belong together.'], hand('C'), ['C']),
-      learn('Pinch and answer', 'Pinch, then fill in with the two middle strings.', pick(PINCH, 'C C G G'), { boxes: ['C', 'G'] }),
+      learn('Pinch and answer', 'Pinch, then fill in with strings 3 and 2.', pick(PINCH, 'C C G G'), { boxes: ['C', 'G'] }),
       time('Pinch in time', 'Both notes should land as one sound.', pick(PINCH, 'C Am D G C Am D G'), 92, { chords: 'C Am D G C Am D G' }),
     ],
   },
@@ -108,8 +108,8 @@ export const MODULE_5: Lesson[] = [
     name: 'Light the fire: Scarborough Fair',
     summary: 'Tune, bass and harmony, all from your two hands.',
     steps: [
-      learn('The first two lines', 'The tune is always the highest note. The rest whispers underneath.', FAIR_1, { meter: 3, boxes: ['Am', 'C'] }),
-      learn('The last two lines', 'The hand moves up for the high A at fret 5, then comes home.', FAIR_2, { meter: 3, boxes: ['Am', 'C', 'G'] }),
+      learn('The first two lines', 'The tune is always the highest note. The rest whispers underneath. In bar six the hand moves up for the high A at fret 5.', FAIR_1, { meter: 3, boxes: ['Am', 'C'] }),
+      learn('The last two lines', 'Up to fret 5 again, then the hand comes home.', FAIR_2, { meter: 3, boxes: ['Am', 'C', 'G'] }),
       time('Scarborough Fair', 'An old English ballad. Play it like a story, not like an exercise.', `${FAIR_1} | ${FAIR_2}`, 104, { meter: 3 }),
     ],
   },

@@ -48,8 +48,8 @@ export const MODULES: Module[] = [
     name: 'First position',
     lessons: MODULE_4,
     finale: {
-      title: 'You know every note down here',
-      text: 'All six strings, two scales and three old tunes. That was Greensleeves, five centuries old and played by you.',
+      title: 'You know your way around down here',
+      text: 'All six strings, two scales and three old tunes. That was Greensleeves, more than four centuries old and played by you.',
     },
   },
   {
@@ -76,7 +76,7 @@ export const MODULES: Module[] = [
     lessons: MODULE_7,
     finale: {
       title: 'You played a solo',
-      text: 'Hammers, pulls, slides and the blue note. Now switch on any blues and make up your own.',
+      text: 'Hammers, pulls, slides and the blue note. Now switch on a blues in A and make up your own.',
     },
   },
   {

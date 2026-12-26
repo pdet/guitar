@@ -12,14 +12,15 @@ const JOY = trip('r G3 A3 B3 D4 C4 C4 E4 D4 | D4 G4 F#4 G4 D4 B3 G3 A3 B3 | C4 D
 const JIG_1 = 'B3 G3 G3 D3 G3 G3 | B3 G3 B3 D4 C4 B3 | C4 A3 A3 E3 A3 A3 | C4 A3 C4 E4 D4 C4';
 const JIG_2 = 'B3 G3 G3 D3 G3 G3 | B3 G3 B3 D4 C4 B3 | C4 B3 C4 A3 D4 C4 | B3 G3 G3 G3-.';
 
-const CHIMES = '*2/12 *3/12 *4/7 *4/12 | *4/12 *4/7 *2/12 *3/12 | *2/12 *4/7 *3/12 *4/12 | *4/12 *4/7 *2/12 *3/12';
+/** The full hour: the second to the fifth of the five changes. */
+const CHIMES = '*3/12 *2/12 *4/7 *4/12- | *3/12 *4/7 *2/12 *3/12- | *2/12 *3/12 *4/7 *4/12- | *4/12 *4/7 *2/12 *3/12-';
 
 const CANON = '4/0+1/2- 5/0+1/0- | 5/2+2/3(4)- 6/2(2)+2/2(3)- | 6/3+2/0- 4/0+3/2- | 6/3+2/0- 5/0+2/2-';
 const CANON_FLOW =
-  '4/0+1/2_ 3/2(1)_ 2/3(3)_ 3/2(1)_ 5/0+1/0_ 4/2(2)_ 3/2(3)_ 4/2(2)_ | 5/2(1)+2/3(4)_ 4/0_ 3/0_ 4/0_ 6/2(2)+2/2(3)_ 4/4(4)_ 3/2(1)_ 4/4(4)_ | 6/3+2/0_ 4/0_ 3/0_ 4/0_ 4/0+3/2_ 2/3_ 1/2(1)_ 2/3_ | 6/3+2/0_ 4/0_ 3/0_ 4/0_ 5/0+2/2(3)_ 4/2(1)_ 3/2(2)_ 4/2(1)_';
+  '4/0+1/2_ 3/2(1)_ 2/3(3)_ 3/2(1)_ 5/0+1/0_ 4/2(2)_ 3/2(3)_ 4/2(2)_ | 5/2(1)+2/3(2)_ 4/4(3)_ 3/4(4)_ 4/4(3)_ 6/2(1)+2/2(1)_ 4/4(4)_ 3/2(1)_ 4/4(4)_ | 6/3+2/0_ 4/0_ 3/0_ 4/0_ 4/0+3/2(1)_ 2/3(3)_ 1/2(2)_ 2/3(3)_ | 6/3+2/0_ 4/0_ 3/0_ 4/0_ 5/0+2/2(3)_ 4/2(1)_ 3/2(2)_ 4/2(1)_';
 
 const MINUET_1 =
-  '6/3+2/3(4) 3/0_ 3/2_ 2/0_ 2/1_ | 5/2+2/3(4) 3/0 3/0 | 5/3+1/0 2/1_ 2/3(4)_ 1/0_ 1/2_ | 5/2+1/3(4) 3/0 3/0 | 5/0+2/1 2/3_ 2/1_ 2/0_ 3/2_ | 6/3+2/0 2/1_ 2/0_ 3/2_ 3/0_';
+  '6/3+2/3(4) 3/0_ 3/2_ 2/0_ 2/1_ | 5/2+2/3(4) 3/0 3/0 | 5/3+1/0 2/1_ 2/3(4)_ 1/0_ 1/2_ | 5/2(1)+1/3(4) 3/0 3/0 | 5/0+2/1 2/3_ 2/1_ 2/0_ 3/2_ | 6/3+2/0 2/1_ 2/0_ 3/2_ 3/0_';
 const MINUET = `${MINUET_1} | 5/0+4/4 3/0_ 3/2_ 2/0_ 3/0_ | 4/0+3/2-.`;
 const MINUET_END = `${MINUET_1} | 4/0+3/2 2/0_ 3/2_ 3/0_ 4/4_ | 6/3+3/0-.`;
 
@@ -27,7 +28,7 @@ const NIGHT_1 = '6/3+2/3(4). 1/0_ 2/3(4) | 6/3+2/0 4/0 3/0 | 6/3+2/3(4). 1/0_ 2/
 const NIGHT_2 = '4/0+1/5(4) 3/2(1) 1/5(4) | 4/0+1/2(2) 3/2(1) 2/3(3) | 6/3+1/3(4) 4/0 1/3(4) | 6/3+2/3(4) 4/0 3/0';
 const NIGHT_3 = '5/3+1/0 3/0 1/0 | 5/3+1/3(4). 1/2(2)_ 1/0 | 6/3+2/3(4). 1/0_ 2/3(4) | 6/3+2/0 4/0 3/0';
 const NIGHT_4 = '4/0+1/5(1) 3/5(1) 1/5(1) | 4/0+1/8(4). 1/5(1)_ 1/2(1) | 3/0+1/3(1) 2/0 1/3(1) | 3/0+1/7(4) 2/0 3/0';
-const NIGHT_5 = '6/3+1/3(4) 2/3(3) 2/0 | 4/0+2/3(4). 2/1_ 3/2 | 6/3+3/0 4/0 3/0 | 6/3+3/0-.';
+const NIGHT_5 = '6/3(2)+1/3(4) 2/3(3) 2/0 | 4/0+2/3(4). 2/1_ 3/2 | 6/3+3/0 4/0 3/0 | 6/3+3/0-.';
 
 /** One bar of the Romance: three notes of tune, each followed by two that rock underneath. */
 const rock = (bass: string, tune: string, second = '2/0', third = '3/0') =>
@@ -81,7 +82,7 @@ export const MODULE_8: Lesson[] = [
     steps: [
       learn('First half', 'Pick down, up, down, up, whatever string comes next. The movement comes from the wrist and is tiny.', JIG_1, { meter: 6, bpm: 150 }),
       learn('Second half', 'It starts the same way and then takes the shortcut home.', JIG_2, { meter: 6, bpm: 150 }),
-      time('The Irish Washerwoman', 'Start slowly. A jig is only fun when it is clean.', `${JIG_1} | ${JIG_2}`, 216, { meter: 6, chords: 'G G Am Am G G Am:3 D7:3 G' }),
+      time('The Irish Washerwoman', 'This is the first part of the tune. Start slowly. A jig is only fun when it is clean.', `${JIG_1} | ${JIG_2}`, 216, { meter: 6, chords: 'G G Am Am G G Am:3 D7:3 G' }),
     ],
   },
   {
@@ -89,10 +90,10 @@ export const MODULE_8: Lesson[] = [
     name: 'Bells',
     summary: 'Natural harmonics: touch the string, do not press.',
     steps: [
-      tell('Right above the wire', ['Lay a finger lightly on the string exactly above the metal wire of fret 12. Do not push it down. Pluck near the bridge and lift the finger at once.', 'You hear a clear bell. The same works at fret 7, and more quietly at fret 5.'], { focus: 'frets', labels: ['frets'] }),
+      tell('Right above the wire', ['Lay a finger lightly on the string exactly above the metal wire of fret 12. Do not push it down. Pluck near the bridge and lift the finger at once.', 'You hear a clear bell. The same works at fret 7, and more quietly at fret 5.'], { focus: 'frets', labels: ['frets'], fret: 12 }),
       learn('Six bells', 'If it sounds dull, you are pressing, or you are not above the wire.', '*6/12 *5/12 *4/12 *3/12 | *2/12 *1/12 *2/12 *3/12 | *4/7 *3/7 *2/7 *3/7'),
-      learn('The tower clock', 'The Westminster chimes, from the bells of Cambridge in 1793. Every note is a harmonic.', CHIMES),
-      time('Four quarters', 'Let each bell ring over the next.', CHIMES, 72),
+      learn('The tower clock', 'The Westminster chimes, from the bells of Cambridge in 1793. Every note is a harmonic.', CHIMES, { meter: 5 }),
+      time('Four quarters', 'Let the last bell of each group ring.', CHIMES, 72, { meter: 5 }),
     ],
   },
   {

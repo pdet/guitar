@@ -90,7 +90,7 @@ export const MODULE_3: Lesson[] = [
     name: 'The capo',
     summary: 'Same shapes, higher key.',
     steps: [
-      tell('A finger that never gets tired', ['A capo clamps all strings at one fret. Every shape you know then sounds higher, so you can match any singer without learning new chords.', 'Put it right behind the metal wire. Then check the tuning: a capo can pull strings a little sharp.', 'No capo at hand? Skip this lesson. Nothing later in the course depends on it.'], { focus: 'frets', labels: ['frets', 'nut'] }),
+      tell('A finger that never gets tired', ['A capo clamps all strings at one fret. Every shape you know then sounds higher, so you can match any singer without learning new chords.', 'Put it right behind the metal wire. Then check the tuning: a capo can pull strings a little sharp.', 'No capo at hand? Skip this lesson. Nothing later in the course depends on it.'], { focus: 'frets', labels: ['frets', 'nut'], fret: 2 }),
       learn('Capo on fret 2', 'Play the G shape. It now sounds like A. The names on the lane are always the shapes you hold.', strum('x- x-', 'G C G D'), { capo: 2, boxes: ['G', 'C', 'D'] }),
       time('Four chords, new color', 'The campfire pattern again. The band has moved up as well.', strum(CAMPFIRE, 'G D Em C G D Em C'), 90, { capo: 2, chords: 'G D Em C G D Em C' }),
     ],

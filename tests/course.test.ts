@@ -4,6 +4,7 @@ import type { Step } from '../src/course/module1';
 import { MODULES } from '../src/course/modules';
 import { chordShape, type Press } from '../src/course/shapes';
 import { MAX_MIDI, MIN_MIDI } from '../src/audio/detector';
+import { FRETS } from '../src/ui/neck';
 
 type PlayStep = Extract<Step, { kind: 'play' }>;
 const steps = MODULES.flatMap((m) => m.lessons.flatMap((l) => l.steps.map((step) => ({ where: `${m.id}/${l.id}: ${step.title}`, step }))));
@@ -48,7 +49,7 @@ describe('the course', () => {
       for (const a of pressed) {
         for (const b of pressed) {
           if (a.fret < b.fret) expect(a.finger, `${at}: fingers cross`).toBeLessThan(b.finger);
-          expect(Math.abs(a.fret - b.fret), `${at}: too far to reach`).toBeLessThanOrEqual(4);
+          expect(Math.abs(a.fret - b.fret), `${at}: too far to reach, and for the picture of the neck`).toBeLessThan(FRETS);
         }
       }
       const before = chart.notes[i - 1];
@@ -57,6 +58,7 @@ describe('the course', () => {
         if (n.technique === 'hammer') expect(n.fret).toBeGreaterThan(before!.fret);
         if (n.technique === 'pull') expect(n.fret).toBeLessThan(before!.fret);
         if (n.technique === 'slide') expect(n.fret).not.toBe(before!.fret);
+        if (n.technique === 'slide') expect(n.finger, `${at}: a slide keeps its finger`).toBe(before!.finger);
       }
       // Faster than this, neither beginners nor the microphone can keep up.
       if (before && step.mode === 'beat') expect(((n.beat - before.beat) * 60) / step.bpm, at).toBeGreaterThan(0.2);

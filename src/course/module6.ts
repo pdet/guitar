@@ -50,7 +50,7 @@ export const MODULE_6: Lesson[] = [
     name: 'The big F',
     summary: 'The chord that separates campers from guitarists.',
     steps: [
-      tell('E with a moving nut', ['Look closely: behind the barre sits the shape of E, played with the other three fingers. Your index finger replaces the nut.', 'This works at every fret. At fret 1 it is F, at fret 3 it is G.'], hand('F:barre'), ['F:barre', 'E']),
+      tell('E with a moving nut', ['Look closely: in front of the barre sits the shape of E, played with the other three fingers. Your index finger replaces the nut.', 'This works at every fret. At fret 1 it is F, at fret 3 it is G.'], hand('F:barre'), ['F:barre', 'E']),
       learn('Check every string', 'String 3 is the only one under the middle finger. The barre takes strings 6, 2 and 1.', '{F:barre} s6 s5 s4 s3 | s2 s1 s2 s3 | {} [F:barre]- [F:barre]-', { boxes: ['F:barre'] }),
       learn('In and out', 'From C, let the ring finger lead. It stays on string 5.', strum(HALVES, 'C F:barre C F:barre Am F:barre'), { boxes: ['C', 'F:barre', 'Am'] }),
       time('C, G, Am, F', 'Four famous chords, and you now own all of them.', strum(FOUR, 'C G Am F:barre C G Am F:barre'), 72, { chords: 'C G Am F C G Am F' }),
@@ -83,7 +83,7 @@ export const MODULE_6: Lesson[] = [
     name: 'Chords with color',
     summary: 'Small changes that make plain chords glow.',
     steps: [
-      tell('Lift one, add one', ['Cmaj7 is C without the index finger. Am7 is Am without the ring finger. Dsus4 is D with the pinky added.', 'They are easier than the plain chords and sound more grown-up.'], hand('Cmaj7'), ['Cmaj7', 'Am7', 'Fmaj7', 'Dsus4']),
+      tell('Lift one, add one', ['Cmaj7 is C without the index finger. Am7 is Am without the ring finger. Dsus4 is D with the pinky added.', 'Most of them are easier than the plain chords, and all sound more grown-up.'], hand('Cmaj7'), ['Cmaj7', 'Am7', 'Fmaj7', 'Dsus4']),
       learn('Soft and dreamy', 'No hurry. Listen to each one.', strum(HALVES, 'Cmaj7 Am7 Fmaj7 Cmaj7'), { boxes: ['Cmaj7', 'Am7', 'Fmaj7'] }),
       learn('Tension and release', 'Dsus4 leans, D resolves.', times(2, '[Dsus4]- [D]-') + ' | [Asus4]- [A]- | [Esus4]- [E]-', { boxes: ['Dsus4', 'D', 'Asus4', 'A', 'Esus4', 'E'] }),
       time('Late evening', 'The campfire pattern with better wine.', strum(CAMPFIRE, 'Cmaj7 Am7 Fmaj7 G Cmaj7 Am7 Fmaj7 G'), 80, { chords: 'Cmaj7 Am7 Fmaj7 G Cmaj7 Am7 Fmaj7 G' }),
@@ -92,7 +92,7 @@ export const MODULE_6: Lesson[] = [
   {
     id: 'canon-chords',
     name: 'The Canon progression',
-    summary: 'Eight chords from 1680 that pop music never gave back.',
+    summary: 'Eight chords from about 1700 that pop music never gave back.',
     steps: [
       learn('Learn the circle', 'Johann Pachelbel wrote these for three violins. Two of the eight are barre chords.', strum(HALVES, CANON), { boxes: ['D', 'A', 'Bm', 'F#m', 'G'] }),
       time('Once around', 'Straight strums, clean changes.', strum(FOUR, CANON), 76, { chords: CANON }),

@@ -7,8 +7,10 @@ import { h, s } from './dom';
 const W = 620;
 const H = 150;
 const LEFT = 64;
-const FRETS = 4;
-const FRET_W = [140, 132, 125, 118];
+/** The longest reach in the course, from fret 7 to 11. At the nut the hand covers four: from fret 5 on it moves up. */
+export const FRETS = 5;
+const HOME = 4;
+const FRET_W = [117, 111, 105, 99, 94];
 const TOP = 16;
 const GAP = 22;
 
@@ -18,7 +20,7 @@ const stringY = (n: StringNo) => TOP + (n - 1) * GAP;
 const handOf = (n: ChartNote): Press[] => (n.hold ? [...n.hold.filter((p) => !(n.shape ?? [n]).some((q) => q.string === p.string)), ...(n.shape ?? [n])] : (n.shape ?? [n]));
 const isPlayed = (n: ChartNote, p: Press) => (n.shape ?? [n]).some((q) => q.string === p.string);
 
-/** Four frets of the neck, drawn the way tab is: thinnest string on top. Moves up the neck when needed. */
+/** A few frets of the neck, drawn the way tab is: thinnest string on top. Moves up the neck when needed. */
 export class NeckDiagram {
   readonly element: HTMLElement;
   private readonly now: SVGElement;
@@ -63,11 +65,11 @@ export class NeckDiagram {
   private position(note: ChartNote) {
     const frets = handOf(note).map((p) => p.fret).filter((f) => f > 0);
     if (!frets.length || this.fits(note)) return this.base;
-    return Math.max(...frets) <= FRETS ? 0 : Math.min(...frets) - 1;
+    return Math.max(...frets) <= HOME ? 0 : Math.min(...frets) - 1;
   }
 
   private fits(note: ChartNote) {
-    return handOf(note).every((p) => p.fret === 0 || (p.fret > this.base && p.fret <= this.base + FRETS));
+    return handOf(note).every((p) => p.fret === 0 || (p.fret > this.base && p.fret <= this.base + (this.base ? FRETS : HOME)));
   }
 
   private moveTo(base: number, first = false) {
@@ -114,7 +116,8 @@ export class NeckDiagram {
         if (full && !note.shape && !held) g.append(s('line', { x1: LEFT, x2: W, y1: y, y2: y, stroke: color, 'stroke-width': 5, opacity: 0.55 }));
         continue;
       }
-      const x = fretX(p.fret - this.base) - 34;
+      // A finger presses behind the wire. For a harmonic it touches the string right above it.
+      const x = fretX(p.fret - this.base) - (note.technique === 'harmonic' ? 0 : 34);
       const r = (full ? 15 : 12) - (note.shape || held ? 4 : 0);
       g.append(s('circle', { cx: x, cy: y, r, fill: full && !held ? color : held ? '#4d2c1b' : 'none', stroke: color, 'stroke-width': 3, opacity: held ? 0.75 : 1 }));
       if (full && p.finger) g.append(text(x, y + (note.shape || held ? 5.5 : 6.5), String(p.finger), `neck-finger${note.shape || held ? ' small' : ''}${held ? ' held' : ''}`, '', this.flip));

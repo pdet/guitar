@@ -20,7 +20,7 @@ export const MODULE_4: Lesson[] = [
       tell('Same alphabet, deeper voice', ['String 6 gives you E, F and G. String 5 gives you A, B and C. The frets are 0, 1, 3 and 0, 2, 3.', 'One finger per fret: index for fret 1, middle for fret 2, ring for fret 3.'], { focus: 'frets', fingers: [{ string: 6, fret: 1, finger: 1 }, { string: 6, fret: 3, finger: 3 }] }),
       learn('String 6', 'E, F and G. Pluck a little closer to the bridge if it sounds muddy.', 'E2 F2 G2 G2 | G2 F2 E2 F2 | G2 E2 F2 E2'),
       learn('String 5', 'A, B and C.', 'A2 B2 C3 C3 | C3 B2 A2 B2 | C3 A2 B2 A2'),
-      time('Low and slow', 'Across both strings, in time.', 'E2 F2 G2 A2 | B2 C3 B2 A2 | G2 A2 B2 C3 | A2- E2-', 76, { chords: 'E7 Am G Am:2 E7:2' }),
+      time('Low and slow', 'Across both strings, in time.', 'E2 F2 G2 A2 | B2 C3 B2 A2 | G2 A2 B2 C3 | A2- E2-', 76, { chords: 'Em Am G Am:2 Em:2' }),
     ],
   },
   {
@@ -68,7 +68,7 @@ export const MODULE_4: Lesson[] = [
     summary: 'The notes between the notes.',
     steps: [
       tell('One fret higher', ['A sharp (♯) raises a note by one fret. F♯ on string 1 is fret 2, on string 4 it is fret 4.', 'The G major scale uses F♯ instead of F. Your pinky gets its first real job.'], { focus: 'frets', fingers: [{ string: 4, fret: 4, finger: 4 }, { string: 1, fret: 2, finger: 2 }] }),
-      learn('G major', 'Two octaves, from string 6 to string 1.', 'G2 A2 B2 C3 | D3 E3 F#3 G3 | A3 B3 C4 D4 | E4 F#4 G4- | G4 F#4 E4 D4 | C4 B3 A3 G3 | F#3 E3 D3 C3 | B2 A2 G2-'),
+      learn('G major', 'The scale twice in a row, from string 6 to string 1 and back.', 'G2 A2 B2 C3 | D3 E3 F#3 G3 | A3 B3 C4 D4 | E4 F#4 G4- | G4 F#4 E4 D4 | C4 B3 A3 G3 | F#3 E3 D3 C3 | B2 A2 G2-'),
       time('Down the hill', 'In time, with the pinky awake.', 'G3 F#3 E3 D3 | E3 F#3 G3- | B3 A3 G3 F#3 | G3= | D4 C4 B3 A3 | B3 C4 D4- | G4 F#4 E4 D4 | G3=', 92, { chords: 'G C:2 G:2 D G G G G:2 D:2 G' }),
     ],
   },
@@ -85,9 +85,9 @@ export const MODULE_4: Lesson[] = [
   {
     id: 'greensleeves',
     name: 'Light the fire: Greensleeves',
-    summary: 'Five hundred years old, and still one of the most beautiful tunes there is.',
+    summary: 'More than four hundred years old, and still one of the most beautiful tunes there is.',
     steps: [
-      learn('The verse', 'G♯ is fret 1 on string 3, and F♯ is fret 4 on string 4. They give the tune its old color.', `${SLEEVES_1} | ${SLEEVES_2}`, { meter: 3 }),
+      learn('The verse', 'G♯ is fret 1 on string 3. F♯ comes high, at fret 2 on string 1, and low, at fret 4 on string 4. They give the tune its old color.', `${SLEEVES_1} | ${SLEEVES_2}`, { meter: 3 }),
       learn('The refrain', 'It opens on the high G. Let it shine.', `${SLEEVES_3} | ${SLEEVES_4}`, { meter: 3 }),
       time('The verse with the band', 'Long, short, long, short.', `${SLEEVES_1} | ${SLEEVES_2}`, 108, { meter: 3, chords: 'Am Am C G Em Am Am E E Am C G Em Am E Am Am' }),
       time('Greensleeves', 'All of it. Take it slowly at first.', `${SLEEVES_1} | ${SLEEVES_2} | ${SLEEVES_3} | ${SLEEVES_4}`, 112, { meter: 3, chords: `Am Am C G Em Am Am E E Am C G Em Am E Am Am ${times(1, 'C C G Em Am Am E E C C G Em Am E Am Am')}` }),
