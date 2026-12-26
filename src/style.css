@@ -10,7 +10,8 @@
   --bad: #ff9184;
   color-scheme: dark;
   font-family: 'National Park Variable', 'Trebuchet MS', sans-serif;
-  font-size: 17px;
+  /* Follows the size set in the browser, as far as everything still fits. */
+  font-size: clamp(17px, 106.25%, 3vh);
   line-height: 1.5;
   color: var(--cream);
   background: var(--night);
@@ -19,10 +20,10 @@
 [hidden] { display: none !important; }
 body { height: 100dvh; overflow: hidden; background: var(--night); }
 #scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
-#ui { position: fixed; inset: 0; }
+#ui { position: fixed; inset: 0; --lane: clamp(8rem, 32vh, 22rem); --hands: clamp(5.8rem, 22vh, 12rem); }
 h1, h2 { line-height: 1.08; font-weight: 750; text-wrap: balance; }
 h2 { font-size: 1.9rem; }
-h2:focus { outline: none; }
+h2:focus, .card:focus { outline: none; }
 :focus-visible { outline: 3px solid var(--ember); outline-offset: 3px; border-radius: 8px; }
 
 /* ---- buttons ---- */
@@ -49,7 +50,7 @@ h2:focus { outline: none; }
 .sign p { color: #f0e0c0; max-width: 46ch; }
 .sign p + p { margin-top: 0.7em; }
 .sign > header { display: flex; align-items: center; gap: 0.6rem; }
-.sign > header .link { margin-left: auto; }
+.sign > header .link { margin-left: auto; white-space: nowrap; }
 .marker {
   display: inline-grid; place-items: center; flex: none; width: 1.85rem; height: 1.85rem; border-radius: 8px;
   background: var(--cream); color: var(--board-deep); font-weight: 800; font-size: 1rem; line-height: 1;
@@ -74,6 +75,8 @@ h2:focus { outline: none; }
   display: flex; align-items: center; gap: 0.7rem; width: 100%; padding: 0.42rem 0.5rem; font: inherit; text-align: left; color: var(--cream);
   background: none; border: 0; border-radius: 10px; cursor: pointer;
 }
+/* Inside, because the list cuts off what sticks out. */
+.stops :focus-visible, .songs :focus-visible { outline-offset: -3px; }
 .stop:hover { background: rgb(246 234 208 / 0.09); }
 .stop[aria-current='true'] { background: rgb(246 234 208 / 0.17); }
 .stop-name { flex: 1; font-weight: 600; line-height: 1.2; }
@@ -102,9 +105,7 @@ h2:focus { outline: none; }
 .working { display: grid; gap: 0.3rem; padding: 0.55rem 0.5rem; overflow-wrap: anywhere; }
 .working span { color: var(--cream-dim); font-size: 0.95rem; }
 .working .problem { color: var(--bad); }
-.card.song { width: min(660px, calc(100vw - 2rem)); display: flex; flex-direction: column; overflow: hidden; }
-.song > * { flex: none; }
-.song > .song-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin-right: -0.6rem; padding-right: 0.6rem; scrollbar-width: thin; scrollbar-color: rgb(246 234 208 / 0.35) transparent; }
+.card.song { width: min(660px, calc(100vw - 2rem)); }
 .song-title { width: 100%; margin: 0.9rem 0 0.7rem -0.35rem; padding: 0.1rem 0.35rem; font: inherit; font-size: 1.7rem; font-weight: 750; line-height: 1.2; color: var(--cream); background: none; border: 2px solid transparent; border-radius: 9px; text-overflow: ellipsis; }
 .song-title:hover { border-color: rgb(246 234 208 / 0.3); }
 .options { display: flex; flex-wrap: wrap; gap: 0.55rem 1.5rem; }
@@ -117,11 +118,12 @@ h2:focus { outline: none; }
 .pick button { font: inherit; font-weight: 600; line-height: 1.1; color: var(--cream); padding: 0.48rem 0.7rem; border: 2px solid rgb(246 234 208 / 0.28); border-radius: 10px; background: rgb(30 16 8 / 0.35); cursor: pointer; }
 .pick button:hover { border-color: var(--cream-dim); }
 .pick [aria-pressed='true'] { background: var(--cream); border-color: var(--cream); color: var(--board-deep); }
-.pick.roots { display: grid; grid-template-columns: repeat(6, 1fr); }
+.pick.roots { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.pick.roots button { padding-inline: 0; }
 .settings .pick { margin-top: 0.9rem; }
 .song .song-note { margin: 0.9rem 0 0.6rem; max-width: none; }
-.bars { list-style: none; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.3rem; margin: 0; padding: 2px; }
-.bars button { position: relative; display: flex; align-items: center; justify-content: center; gap: 0.6rem; width: 100%; min-height: 2.5rem; padding: 0.3rem 0.4rem 0.3rem 1.5rem; font: inherit; color: var(--cream); background: rgb(30 16 8 / 0.4); border: 2px solid transparent; border-radius: 8px; cursor: pointer; }
+.bars { list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.3rem; margin: 0; padding: 2px; }
+.bars button { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 0.6rem; width: 100%; min-height: 2.5rem; padding: 0.3rem 0.4rem 0.3rem 1.5rem; font: inherit; color: var(--cream); background: rgb(30 16 8 / 0.4); border: 2px solid transparent; border-radius: 8px; cursor: pointer; }
 .bars button:hover { border-color: var(--ember); }
 .bars small { position: absolute; left: 0.4rem; top: 0.2rem; font-size: 0.78rem; color: var(--cream-dim); }
 .bars b { font-size: 1.12rem; }
@@ -132,25 +134,14 @@ h2:focus { outline: none; }
 .pattern { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.7rem 1.2rem; margin-top: 0.9rem; }
 .pattern-side { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; }
 .pattern-side .btn { font-size: 0.95rem; padding: 0.5em 0.8em; }
-.strums { display: flex; gap: 0.2rem; }
-.strums > * { display: grid; justify-items: center; width: 2.1rem; padding: 0.15rem 0 0.2rem; font: inherit; line-height: 1.1; color: var(--cream); background: rgb(30 16 8 / 0.45); border: 2px solid transparent; border-radius: 9px; }
-.strums button { cursor: pointer; }
-.strums button:disabled { cursor: default; }
-.strums button:not(:disabled):hover { border-color: var(--ember); }
+.strums { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 2.1rem); gap: 0.2rem; min-width: 0; }
+.strums > * { display: grid; justify-items: center; padding: 0.15rem 0 0.2rem; font: inherit; line-height: 1.1; color: var(--cream); background: rgb(30 16 8 / 0.45); border: 2px solid transparent; border-radius: 9px; cursor: pointer; }
+.strums :disabled { cursor: default; }
+.strums :not(:disabled):hover { border-color: var(--ember); }
 .strums b { font-size: 1.45rem; }
 .strums small { font-size: 0.85rem; color: var(--cream-dim); }
 .strums .beat small { color: var(--cream); font-weight: 700; }
 .strums .rest b { opacity: 0.45; }
-.strums .lit { background: var(--ember); color: #2b1606; }
-.strums .lit small { color: #2b1606; }
-.strums .lit.rest { background: rgb(246 234 208 / 0.22); color: var(--cream); }
-.strums .lit.rest small { color: var(--cream); }
-.hud .strums { justify-content: center; margin-bottom: 0.4rem; text-shadow: none; }
-.hud .strums > * { width: 2.6rem; background-color: transparent; }
-.hud .strums > .lit { background-color: var(--ember); }
-.hud .strums > .lit.rest { background-color: rgb(246 234 208 / 0.22); }
-.hud .strums:has(> :nth-child(9)) > * { width: 1.75rem; }
-.hud-neck.strummed .neck svg { max-height: 14vh; }
 .lyrics { position: absolute; left: 50%; top: 5.4rem; translate: -50% 0; width: min(46rem, 92vw); text-align: center; text-wrap: balance; }
 .lyrics p { font-size: 1.7rem; font-weight: 700; line-height: 1.25; min-height: 1.25em; }
 .lyrics p + p { font-size: 1.15rem; font-weight: 550; color: var(--cream-dim); }
@@ -163,7 +154,6 @@ h2:focus { outline: none; }
 .tap .btn[hidden] { display: none; }
 .tap-main .btn { width: 100%; font-size: 1.15rem; padding: 0.8em; }
 .song details { margin-top: 0.8rem; }
-.song.card footer { position: static; margin-top: 0.5rem; }
 .song summary { cursor: pointer; color: var(--cream-dim); }
 .fixes { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; }
 .fixes .btn { font-size: 0.92rem; padding: 0.5em 0.8em; }
@@ -173,16 +163,22 @@ h2:focus { outline: none; }
 
 /* ---- lesson card ---- */
 .card { position: absolute; left: 1.8rem; top: 50%; translate: 0 -50%; width: min(460px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; }
+/* Only the middle scrolls, so nothing is ever under the footer. The sides leave room for the ring around a button. */
+.card:has(> .card-body) { display: flex; flex-direction: column; }
+.card > * { flex: none; }
+.card > .card-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; margin-inline: -0.6rem; padding: 0 0.6rem 0.4rem; scrollbar-width: thin; scrollbar-color: rgb(246 234 208 / 0.35) transparent; }
 .card .lesson-name { color: var(--cream-dim); font-weight: 600; }
 .card h2 { margin: 1.15rem 0 0.8rem; }
-.card footer { position: sticky; bottom: -0.9rem; z-index: 1; margin-top: 1rem; padding: 0.5rem 0 0.2rem; display: grid; gap: 1rem; background: var(--board); }
-.dots { display: flex; flex-wrap: wrap; padding: 0; margin-left: -5px; list-style: none; }
-.dots button { display: block; padding: 5px; border: 0; background: none; cursor: pointer; }
+.card footer { margin-top: 1.1rem; display: grid; gap: 1rem; }
+.dots { display: flex; flex-wrap: wrap; padding: 0; margin: -2px 0 -2px -7px; list-style: none; }
+.dots button { display: block; padding: 7px; border: 0; background: none; cursor: pointer; }
 .dots button::before { content: ''; display: block; width: 11px; height: 11px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--cream-dim); opacity: 0.65; }
 .dots button:hover::before { background: var(--cream); opacity: 1; }
 .dots .done::before { background: var(--cream-dim); }
 .dots .here::before { background: var(--ember); box-shadow: none; opacity: 1; }
 .status { margin-top: 1rem; font-weight: 600; min-height: 3em; }
+/* In sight also where the middle has to scroll. The shadow keeps what scrolls behind it a little away. */
+.status:not(:empty) { position: sticky; bottom: 0; background: var(--board); box-shadow: 0 -0.5rem var(--board); }
 .done-card h2 { margin-top: 0.6rem; }
 .done-card .actions { margin-top: 1.4rem; }
 .finale { position: absolute; left: 50%; bottom: 7vh; translate: -50% 0; width: min(560px, calc(100vw - 2rem)); text-align: center; }
@@ -200,7 +196,7 @@ h2:focus { outline: none; }
 
 /* ---- chord pictures ---- */
 .boxes { display: flex; flex-wrap: wrap; gap: 0.5rem 0.9rem; margin-top: 1rem; }
-.box { margin: 0; width: 104px; text-align: center; }
+.box { margin: 0; width: 6.1rem; text-align: center; }
 .box figcaption { font-weight: 800; font-size: 1.15rem; line-height: 1.1; }
 .box svg { display: block; width: 100%; }
 .box-line { stroke: var(--cream-dim); stroke-width: 1.2; opacity: 0.75; }
@@ -221,6 +217,9 @@ h2:focus { outline: none; }
 }
 .tag::before { content: ''; position: absolute; left: -5px; top: calc(0.75em - 5px); width: 10px; height: 10px; border-radius: 50%; background: var(--cream); box-shadow: 0 0 0 3px rgb(8 21 27 / 0.6); }
 .tag::after { content: ''; position: absolute; left: 5px; top: calc(0.75em - 1px); width: 28px; height: 2px; background: var(--cream); }
+.tag.left:not(.note) { translate: -100%; padding: 0 var(--pad) 0 0; }
+.tag.left:not(.note)::before { left: auto; right: -5px; }
+.tag.left:not(.note)::after { left: auto; right: 5px; }
 .tag.note { --pad: 74px; font-size: 1.9rem; font-weight: 800; color: var(--c); }
 .tag.note::before { display: none; }
 .tag.note::after { left: 24px; width: 42px; background: var(--c); }
@@ -270,14 +269,15 @@ h2:focus { outline: none; }
 .pulse { position: absolute; inset: 30%; border-radius: 50%; background: #ffd24d; opacity: 0.5; }
 
 /* ---- speed choice ---- */
-.speeds { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.5rem; margin-top: 1.2rem; }
-.speeds button { font: inherit; color: var(--cream); display: grid; padding: 0.55rem 0.4rem; border-radius: 12px; border: 2px solid rgb(246 234 208 / 0.28); background: rgb(30 16 8 / 0.35); cursor: pointer; line-height: 1.2; }
+.speeds { display: grid; grid-template-columns: repeat(auto-fit, minmax(3.9rem, 1fr)); gap: 0.4rem; margin-top: 1.2rem; }
+.speeds button { font: inherit; color: var(--cream); display: grid; padding: 0.55rem 0.1rem; border-radius: 12px; border: 2px solid rgb(246 234 208 / 0.28); background: rgb(30 16 8 / 0.35); cursor: pointer; line-height: 1.2; }
 .speeds small { color: var(--cream-dim); font-size: 0.8rem; }
 .speeds b { font-size: 1.25rem; }
 .speeds [aria-pressed='true'] { border-color: var(--ember); background: rgb(30 16 8 / 0.75); }
 
 /* ---- play HUD ---- */
 .hud { position: absolute; inset: 0; text-shadow: 0 1px 10px rgb(4 12 16 / 0.95); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .hud-score { position: absolute; left: 1.8rem; top: 1.3rem; }
 .score { font-size: 3rem; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
 .hud-streak { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.4rem; }
@@ -297,8 +297,8 @@ h2:focus { outline: none; }
 .call.ok { color: var(--cream); }
 .call.miss { color: var(--bad); }
 @keyframes call { 0% { opacity: 0; scale: 0.75; } 14% { opacity: 1; scale: 1.08; } 28% { scale: 1; } 65% { opacity: 1; } 100% { opacity: 0; transform: translateY(-18px); } }
-.hint { position: absolute; left: 50%; top: 53%; translate: -50% 0; max-width: min(34rem, 90vw); padding: 0.55rem 1.1rem; border-radius: 12px; background: rgb(8 21 27 / 0.86); font-weight: 600; text-align: center; opacity: 0; transition: opacity 0.2s; }
-.hint.show { opacity: 1; }
+.hint { position: absolute; left: 50%; top: 53%; translate: -50% 0; max-width: min(34rem, 90vw); padding: 0.55rem 1.1rem; border-radius: 12px; background: rgb(8 21 27 / 0.86); font-weight: 600; text-align: center; opacity: 0; visibility: hidden; transition: opacity 0.2s, visibility 0.2s; }
+.hint.show { opacity: 1; visibility: visible; }
 .hud-neck { position: absolute; left: 50%; bottom: 0.9rem; translate: -50% 0; display: grid; grid-template-columns: 190px minmax(0, 560px) 190px; align-items: center; gap: 1.2rem; width: min(1000px, calc(100vw - 2rem)); padding: 0.7rem 1.1rem 0.45rem; border-radius: 18px; background: rgb(8 21 27 / 0.82); }
 .now { text-align: right; line-height: 1.25; }
 .now-name { font-size: 3.3rem; font-weight: 800; line-height: 1; min-height: 1em; }
@@ -317,6 +317,32 @@ h2:focus { outline: none; }
 .neck-finger { font-weight: 800; font-size: 19px; fill: #1c130c; }
 .neck-soon { opacity: 0.6; }
 
+/* ---- play HUD with the strumming lane: a stack that grows from the bottom, so that nothing can overlap ---- */
+.strummed { display: flex; flex-direction: column; gap: 0.7rem; padding: 6.7rem 0 0.9rem; --line: max(22vw, 150px); }
+.strummed .hud-title span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.air { flex: 1; min-height: 0; display: flex; align-items: flex-end; gap: 1.5rem; padding: 0 1.2rem 0 var(--line); position: relative; container-type: size; }
+.air .count { left: var(--line); top: 0; translate: 0; font-size: min(8rem, 100cqh); }
+/* The word stands still, with a dark rim like the arrows, because the fire and the tents are bright. */
+.air .call { position: static; translate: 0; flex: none; min-width: 16.5rem; line-height: 1.2; paint-order: stroke fill; -webkit-text-stroke: 6px rgb(8 21 27 / 0.82); text-shadow: none; transition: opacity 0.35s; }
+.air .call.show { animation: none; opacity: 1; transition: none; }
+.air .hint { position: static; translate: 0; }
+/* The words lie right under the strokes, on the same strip, starting where the eyes are. */
+.strummed .lyrics { position: static; translate: 0; width: auto; margin-top: -0.7rem; padding: 0.35rem 1.2rem 0.55rem var(--line); text-align: left; background: rgb(8 21 27 / 0.8); }
+.strummed .lyrics p + p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hud-lane { flex: none; height: var(--lane); text-shadow: none; }
+.hud-hands { flex: none; align-self: center; display: grid; grid-template: 1fr auto / auto minmax(0, 13rem); gap: 0.3rem 1.8rem; max-width: calc(100vw - 1.4rem); height: var(--hands); padding: 0.6rem 1.4rem 0.7rem; border-radius: 18px; background: rgb(8 21 27 / 0.82); }
+.hands { grid-row: 1 / 3; display: flex; align-items: flex-end; gap: 2rem; text-shadow: none; --picture: calc(var(--hands) - 1.3rem); }
+.hands .box { display: flex; align-items: center; gap: 0.6rem; width: auto; max-width: none; }
+.hands .box svg { flex: none; width: calc(var(--picture) * 1.075); }
+.hands figcaption { min-width: 1.6em; font-size: 2.7rem; text-align: right; }
+.hands .box-finger { font-size: 15px; }
+.hand-next { position: relative; --picture: calc((var(--hands) - 1.3rem) * 0.68); min-width: calc(var(--picture) * 1.075 + 3.4rem); opacity: 0.85; }
+.hand-next figcaption { font-size: 1.7rem; }
+.hand-next small { position: absolute; left: 0; top: 0; font-size: 0.92rem; font-weight: 600; line-height: 1.2; color: var(--cream-dim); }
+.hud-hands .now-how { align-self: center; font-size: 1.25rem; line-height: 1.25; color: var(--cream); min-height: 0; }
+.lane-beside { position: absolute; left: calc(1.8rem + 460px + 1.2rem); right: 0; bottom: calc(var(--hands) + 1.6rem); height: var(--lane); border-radius: 14px 0 0 14px; overflow: hidden; }
+.song + .lane-beside { left: calc(1.8rem + 660px + 1.2rem); }
+
 .veil { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(4 12 16 / 0.6); text-shadow: none; }
 .sign.small { width: min(340px, calc(100vw - 2rem)); }
 .stack { display: grid; gap: 0.6rem; margin-top: 1.1rem; }
@@ -324,7 +350,8 @@ h2:focus { outline: none; }
 /* ---- settings ---- */
 .settings { margin: auto; width: min(500px, calc(100vw - 2rem)); }
 .settings::backdrop { background: rgb(4 12 16 / 0.65); }
-.field { display: flex; align-items: center; justify-content: space-between; gap: 1.2rem; padding: 0.7rem 0; border-bottom: 1px solid rgb(246 234 208 / 0.16); font-weight: 600; }
+.field { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.4rem 1.2rem; padding: 0.7rem 0; border-bottom: 1px solid rgb(246 234 208 / 0.16); font-weight: 600; }
+.field > span { flex: 1 1 8rem; }
 .field small { display: block; font-weight: 450; color: var(--cream-dim); }
 .field select { font: inherit; color: var(--cream); background: var(--board-deep); border: 2px solid rgb(246 234 208 / 0.35); border-radius: 9px; padding: 0.35em 0.5em; max-width: 210px; }
 .field input { accent-color: var(--ember); }
@@ -333,36 +360,147 @@ h2:focus { outline: none; }
 
 /* ---- small screens ---- */
 @media (max-width: 860px) {
-  :root { font-size: 16px; }
+  :root { font-size: clamp(16px, 100%, min(4.9vw, 4.4vh)); }
   .map, .card { left: 50%; translate: -50% 0; top: auto; bottom: 0.7rem; width: calc(100vw - 1.4rem); max-width: 520px; max-height: 62dvh; }
+  .card { max-height: 72dvh; }
   .card.song { max-height: 78dvh; }
   .card h2 { margin: 0.7rem 0 0.5rem; }
+  .dial { max-width: 270px; }
+  .wheel { width: 120px; }
   .card footer { gap: 0.6rem; }
   .card .actions { gap: 0.4rem; }
   .card .actions button { padding-inline: 0.85rem; }
-  .card header .link { white-space: nowrap; }
   .boxes { gap: 0.3rem 0.4rem; margin-top: 0.6rem; }
   .box { width: calc(25% - 0.35rem); max-width: 90px; }
   .options .pick { flex-wrap: wrap; }
-  .hud .strums > * { width: 2.1rem; }
-  .hud .strums:has(> :nth-child(9)) > * { width: 1.25rem; }
-  .hud .strums b { font-size: 1.1rem; }
-  .hud-neck.strummed > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
   .lyrics { top: 8.2rem; }
   .lyrics p { font-size: 1.3rem; }
   .lyrics p + p { font-size: 1rem; }
   .hud-title { top: 5.6rem; width: 80vw; }
   .score { font-size: 2.3rem; }
-  .hud-neck { grid-template-columns: 1fr auto; gap: 0.3rem 1rem; }
-  .hud-neck .neck { grid-column: 1 / -1; grid-row: 2; }
+  .hud-neck { grid-template-columns: minmax(11rem, 1fr) minmax(0, 21rem) minmax(6.5rem, 1fr); gap: 1rem; }
   .now { text-align: left; display: flex; align-items: center; gap: 0.8rem; }
   .now-name { font-size: 2.2rem; }
   .now-how { min-height: 0; }
   .ear { min-width: 110px; }
+  .strummed { padding-top: 8.9rem; }
+  .strummed .hud-title { top: 6.3rem; }
+}
+@media (max-width: 600px), (max-width: 760px) and (orientation: portrait) {
+  #ui { --lane: clamp(8rem, 30vh, 17rem); --hands: clamp(8.2rem, 19vh, 10.5rem); }
+  .bars button { gap: 0 0.4rem; padding: 0.85rem 0.2rem 0.2rem; }
+  .strums { grid-auto-flow: row; grid-template-columns: repeat(8, minmax(0, 2.1rem)); }
+  .strummed { --line: 1rem; }
+  .strummed .score { font-size: 1.9rem; }
+  .strummed .hud-score { left: 1rem; }
+  .strummed .hud-buttons { right: 1rem; }
+  .air { flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 0.4rem; }
+  .air .hint { order: -1; padding: 0.35rem 0.8rem; font-size: 0.92rem; line-height: 1.25; }
+  .hud-hands { grid-template-columns: auto 1fr; gap: 0.3rem 0.7rem; width: calc(100vw - 1.4rem); padding-inline: 0.9rem; }
+  .hands { gap: 0.8rem; --picture: calc(var(--hands) - 3.2rem); }
+  .hands .box { display: block; }
+  .hands figcaption { font-size: 1.6rem; text-align: center; }
+  .hand-next { --picture: calc((var(--hands) - 3.2rem) * 0.76); min-width: calc(var(--picture) * 1.075); }
+  .hand-next small { position: static; display: block; text-align: center; }
+  .hand-next figcaption { font-size: 1.2rem; }
+  .hud-hands .now-how { font-size: 1.05rem; line-height: 1.2; }
+  .hud-hands .ear { min-width: 0; }
+  .hud-hands .ear b { font-size: 1.3rem; }
+}
+/* Two rows only where there is height for them. Elsewhere they cover the line where notes are played. */
+@media (max-width: 860px) and (orientation: portrait) {
+  .hud-neck { grid-template-columns: 1fr auto; gap: 0.3rem 1rem; }
+  .hud-neck .neck { grid-column: 1 / -1; grid-row: 2; }
+}
+/* Little height: the word gives way to the hint. */
+@media (max-height: 700px) {
+  .air:has(.hint.show) .call, .count:not(:empty) ~ .call { display: none; }
+  .air .hint { padding: 0.3rem 0.9rem; line-height: 1.3; }
+}
+/* A phone on its side: everything in one row at the top. */
+@media (max-height: 500px) {
+  .hud .hud-score { top: 0.5rem; left: 1rem; display: flex; align-items: center; gap: 0.8rem; }
+  .hud .score { font-size: 1.8rem; }
+  .hud .hud-streak { margin: 0; }
+  .hud .hud-title { top: 0.6rem; width: 30vw; }
+  .hud .hud-buttons { top: 0.4rem; right: 1rem; }
+  .hud .hud-buttons .btn { padding-block: 0.5em; }
+  /* One low row under the line where notes are played, and what there is to say beside the neck. */
+  .hud-neck { bottom: 0.4rem; grid-template-columns: minmax(11rem, 1fr) minmax(0, 21rem) minmax(6.5rem, 1fr); gap: 1rem; padding: 0.35rem 1.1rem 0.25rem; }
+  .hud-neck .neck svg { max-height: 21vh; }
+  .now { text-align: left; display: flex; align-items: center; gap: 0.8rem; }
+  .now-name { font-size: 2.2rem; }
+  .hud-neck .now-how { font-size: 0.95rem; line-height: 1.2; }
+  .hud > .count { font-size: 6rem; }
+  .hud > .call { top: 38%; font-size: 1.8rem; }
+  .hud > .hint { left: 1rem; top: 6.1rem; translate: 0; max-width: 12.5rem; padding: 0.4rem 0.8rem; font-size: 0.9rem; line-height: 1.25; text-align: left; }
+  .hud > .lyrics { top: 3rem; }
+  .strummed { gap: 0.4rem; padding: 3.3rem 0 0.5rem; }
+  .air .call { font-size: 1.5rem; min-width: 0; }
+  .air .hint { max-width: none; margin-left: calc(1rem - var(--line)); padding: 0.25rem 0.8rem; font-size: 0.9rem; line-height: 1.25; }
+  .strummed .lyrics { margin-top: -0.4rem; padding-block: 0 0.25rem; }
+  .strummed .lyrics p { font-size: 1.1rem; }
+  .strummed .lyrics p + p { font-size: 0.92rem; }
+  .hud-hands { grid-template-columns: auto 15rem; padding-block: 0.5rem; }
+  .hud-hands .now-how { font-size: 1.05rem; }
+  .hud-hands .ear { display: flex; align-items: center; gap: 0.5rem; }
+  .hud-hands .ear .meter { flex: 1; margin: 0; }
+  .hands { gap: 1.2rem; }
+  .hands figcaption { font-size: 1.8rem; }
+  .hand-next figcaption { font-size: 1.3rem; padding-top: 1.1rem; }
+}
+@media (max-height: 500px) and (max-width: 800px) {
+  .hud .streak { display: none; }
 }
 @media (max-height: 700px) and (min-width: 861px) {
-  :root { font-size: 15px; }
+  :root { font-size: clamp(15px, 93.75%, 3vh); }
   .hud-neck .neck svg { max-height: 17vh; }
+}
+/* The same for signs and cards: they take the whole height, and as long as there is room beside them they stand on the left. */
+@media (max-height: 500px) {
+  .sign { padding: 1.2rem 1.4rem; }
+  .sign h2 { font-size: 1.5rem; }
+  .map, .card { top: 50%; bottom: auto; translate: -50% -50%; max-height: calc(100dvh - 1.4rem); }
+  .card.song { max-height: calc(100dvh - 1.4rem); }
+  .card h2 { margin: 0.4rem 0 0.3rem; }
+  .song-title { margin-block: 0.4rem 0.3rem; font-size: 1.4rem; }
+  .card p + p { margin-top: 0.4em; }
+  .card footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 0.6rem; margin-top: 0.5rem; }
+  .card .actions { flex: 1 0 auto; }
+  .status { display: flow-root; margin-top: 0.6rem; }
+  .tag.note { font-size: 1.2rem; }
+  .dial, .wheel { float: left; width: 190px; margin: 0.6rem 1.2rem 0 0; }
+  .wheel { width: 110px; }
+  .tabs { margin-bottom: 0.5rem; }
+  .map header > div { display: flex; align-items: baseline; gap: 0.6rem; }
+  .map .stops, .map .songs { margin-block: 0.4rem; }
+  .map footer { grid-template-columns: 1fr auto; align-items: center; }
+  .map .about { min-height: 0; line-height: 1.3; }
+  .settings { width: min(640px, calc(100vw - 2rem)); max-height: calc(100dvh - 1rem); }
+  .settings .field { padding: 0.35rem 0; line-height: 1.3; }
+  .settings .pick { margin-top: 0.5rem; }
+  .settings .actions { margin-top: 0.8rem; }
+}
+@media (max-height: 500px) and (min-width: 580px) {
+  .map, .card { left: 0.7rem; translate: 0 -50%; width: min(460px, 56vw); }
+  .card.song { width: min(660px, calc(100vw - 1.4rem)); max-width: none; }
+  .lane-beside { left: calc(min(460px, 56vw) + 1.9rem); }
+}
+/* So low that nothing is left for the middle, as when zoomed in to 400%: the whole sign scrolls. */
+@media (max-height: 300px) {
+  .map { overflow-y: auto; }
+  .card > .card-body, .map > .stops, .map > .songs { flex: none; overflow: visible; }
+  .status:not(:empty) { position: static; }
+}
+/* Contrast themes take the colours away that say what is chosen. */
+@media (forced-colors: active) {
+  [aria-pressed='true'], .tabs [aria-current], .stop[aria-current='true'] { forced-color-adjust: none; color: HighlightText !important; background: Highlight !important; }
+  [aria-pressed='true'] > * { color: inherit !important; }
+  .dots button::before { border: 2px solid; }
+  .dots .here::before, .lamps .on { forced-color-adjust: none; background: Highlight; }
+  .lamps i { border: 2px solid; }
+  .meter i, .progress i { forced-color-adjust: none; }
+  .sign { border: 2px solid; }
 }
 @media (prefers-reduced-motion: reduce) {
   .call.show, .big-flames .on { animation-duration: 0.01s; }

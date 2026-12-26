@@ -62,8 +62,8 @@ export function renderTick(sampleRate: number, { decay, seed, peak }: { decay: n
 export const renderClick = (sampleRate: number, accent: boolean) =>
   renderTick(sampleRate, accent ? { decay: 0.018, seed: 5, peak: 0.95 } : { decay: 0.009, seed: 11, peak: 0.6 });
 
-/** Pad, bass and shaker for a whole chart in one go. */
-export function renderBand(chords: ChordSpan[], secondsPerBeat: number, sampleRate: number, meter = 4): Float32Array {
+/** Pad, bass and shaker for a whole chart in one go. In a shuffle the shaker limps along with the upstrokes. */
+export function renderBand(chords: ChordSpan[], secondsPerBeat: number, sampleRate: number, meter = 4, shuffle = false): Float32Array {
   const beats = chords.reduce((sum, c) => sum + c.beats, 0);
   const out = new Float32Array(Math.ceil((beats * secondsPerBeat + 0.8) * sampleRate));
   for (const span of chords) {
@@ -81,7 +81,7 @@ export function renderBand(chords: ChordSpan[], secondsPerBeat: number, sampleRa
   for (let b = 0; b < beats; b += meter === 6 ? 1 : 0.5) {
     const strong = meter === 4 ? b % 2 === 1 : meter === 6 ? b % 6 === 3 : b % 3 !== 0;
     const level = b % 1 ? 0.07 : strong ? 0.17 : 0.1;
-    const o = Math.floor(b * secondsPerBeat * sampleRate);
+    const o = Math.floor((shuffle && b % 1 ? b + 1 / 6 : b) * secondsPerBeat * sampleRate);
     for (let i = 0; i < shake.length && o + i < out.length; i++) out[o + i]! += shake[i]! * level;
   }
   return out;

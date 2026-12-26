@@ -13,7 +13,11 @@ export interface SessionNote extends ChartNote {
 
 export interface SessionEvents {
   hit(note: SessionNote): void;
-  miss(note: SessionNote): void;
+  /**
+   * `off`: the right stroke was played, but this many seconds too early (negative) or too late.
+   * A very late one is only heard after the miss, which is then reported once more.
+   */
+  miss(note: SessionNote, off?: number): void;
   /** A clearly different note was played instead of `note`. In beat mode the note is then missed. */
   wrong(note: SessionNote, heard: number | string): void;
   finish(): void;
@@ -71,11 +75,14 @@ export class Session {
   finished = false;
 
   private readonly secondsPerBeat: number;
-  private readonly used = new Set<number>();
+  /** Plucks and strums that counted for a note. */
+  readonly used = new Set<number>();
   private readonly limits: number[];
   /** Beat mode: other notes heard while a note was due. */
   private readonly suspects = new Map<number, number | string>();
   private readonly played: { p: Pluck; seconds: number }[] = [];
+  /** Beat mode: right strokes that came too far off to count, in seconds. */
+  private readonly strays = new Map<number, number>();
   private held = { midi: -1, count: 0 };
   private readonly frames: PitchFrame[] = [];
   private shift = 0;
@@ -120,7 +127,7 @@ export class Session {
         note.state = 'missed';
         this.streak = 0;
         const instead = this.suspects.get(note.id);
-        if (instead === undefined) this.events.miss(note);
+        if (instead === undefined) this.events.miss(note, this.strays.get(note.id));
         else this.events.wrong(note, instead);
       }
     }
@@ -219,12 +226,26 @@ export class Session {
       this.used.add(s.id);
       const delta = at - best.beat * this.secondsPerBeat;
       this.register(best, WINDOW.find(([, w]) => Math.abs(delta) <= w)?.[0] ?? 'ok', delta);
-    } else if (near[0] && s.final) {
+    } else if (s.final) {
+      this.stray(at, (n) => n.tones !== undefined && strumMatches(s, n.tones));
       const heard = strumHeard(s);
-      if (heard === null) return;
+      if (!near[0] || heard === null) return;
       near[0].wrongTries++;
       this.suspects.set(near[0].id, heard);
     }
+  }
+
+  /** A stroke that did not count was meant for the nearest note it is right for. */
+  private stray(at: number, fits: (n: SessionNote) => boolean) {
+    let off = Math.min(0.7, this.secondsPerBeat * 0.8);
+    let meant: SessionNote | undefined;
+    for (const n of this.notes) {
+      const away = at - n.beat * this.secondsPerBeat;
+      if (Math.abs(away) < Math.abs(off) && fits(n)) [meant, off] = [n, away];
+    }
+    if (!meant || Math.abs(off) <= this.limits[meant.id]!) return;
+    if (meant.state === 'pending') this.strays.set(meant.id, off);
+    else if (meant.state === 'missed') this.events.miss(meant, off);
   }
 
   /** `seconds` is when the pluck happened, on the same clock as `seek`. */
@@ -314,9 +335,11 @@ export class Session {
       const delta = seconds - best.beat * this.secondsPerBeat;
       const grade = WINDOW.find(([, limit]) => Math.abs(delta) <= limit)?.[0] ?? 'ok';
       this.register(best, grade, delta);
-    } else if (p.final && nearest) {
+    } else if (p.final) {
       const heard = pluckHeard(p);
-      if (heard === null || heard === nearest.midi) return;
+      // While a chord is due, single notes of the strum mean nothing.
+      if (!this.notes.some((n) => n.tones && distance(n) <= this.limits[n.id]!)) this.stray(seconds, (n) => !n.tones && n.midi === heard);
+      if (!nearest || heard === null || heard === nearest.midi) return;
       // Say so only if the right note never comes: it may already be on its way.
       nearest.wrongTries++;
       this.suspects.set(nearest.id, heard);

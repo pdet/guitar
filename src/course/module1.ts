@@ -43,8 +43,6 @@ export type Step =
       make?: (speed: number) => Promise<Piece>;
       /** Builds the notes in place of `chart`. */
       notes?: () => Chart;
-      /** One bar of strumming to show as arrows. */
-      strum?: string;
     });
 
 export interface Lesson {

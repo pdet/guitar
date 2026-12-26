@@ -5,9 +5,15 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { GuitarModel } from './guitar';
 import { Highway } from './highway';
-import { trailShot, World } from './world';
+import { FIRE_POSITION, trailShot, World } from './world';
 
-export type Shot = { kind: 'title' } | { kind: 'trail'; index: number } | { kind: 'play' };
+export type Shot =
+  | { kind: 'title' }
+  | { kind: 'trail'; index: number }
+  /** Down the neck. */
+  | { kind: 'play' }
+  /** The campfire alone. `ground` is how far down the screen it stands, from 0 to 1. */
+  | { kind: 'camp'; ground: () => number };
 
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -27,6 +33,8 @@ export class Stage {
   private readonly wantPosition = new THREE.Vector3();
   private readonly wantLook = new THREE.Vector3();
   private shot: Shot = { kind: 'title' };
+  private panel = 0;
+  private card = false;
   private shift = 0;
   private wantShift = 0;
   private lift = 0;
@@ -63,8 +71,8 @@ export class Stage {
    */
   setShot(shot: Shot, panel = 0, card = false) {
     this.shot = shot;
-    this.wantShift = panel / 2;
-    this.wantLift = card && innerWidth <= 860 ? innerHeight * 0.2 : 0;
+    this.panel = panel;
+    this.card = card;
     this.frameShot();
   }
 
@@ -77,12 +85,20 @@ export class Stage {
   private frameShot() {
     const p = this.wantPosition;
     const l = this.wantLook;
+    const wide = innerWidth > 860;
+    this.wantShift = this.panel / 2;
+    // On a phone held sideways the row under the neck takes more than its quarter.
+    const low = this.shot.kind === 'play' && innerHeight <= 500 ? 0.07 : 0;
+    this.wantLift = innerHeight * (this.shot.kind === 'camp' ? 0.5 - this.shot.ground() : this.card && !wide ? 0.2 : low);
     // On narrow screens step back so the whole neck stays in view.
     const narrow = Math.max(0, 1.45 - innerWidth / innerHeight);
     if (this.shot.kind === 'play') {
       // Leaves the lower quarter of the screen free for the neck diagram.
       p.set(0, 7.2 + narrow * 5, 11 + narrow * 8);
       l.set(0, 0.55 - narrow * 1.5, -9);
+    } else if (this.shot.kind === 'camp') {
+      p.set(0, 3.6, -2);
+      l.copy(FIRE_POSITION);
     } else if (this.shot.kind === 'trail') {
       const { eye, look } = trailShot(this.shot.index, this.world.lanterns.length);
       p.copy(eye);

@@ -4,8 +4,8 @@ import { arrange, strumChart } from '../src/import/arrange';
 import { readSheet, timeLyrics } from '../src/import/lyrics';
 import { FPS, KEYS, LOWEST_KEY, type Roll } from '../src/import/model';
 import { findRhythm } from '../src/import/rhythm';
-import { barsOf, doubleTempo, halveTempo, makeSong, setMeter, shiftBars, strumOf, timeAt, type Song } from '../src/import/song';
-import { findStrumming } from '../src/import/strumming';
+import { barsOf, doubleTempo, halveTempo, makeSong, setMeter, shiftBars, strumOf, timeAt, upToDate, type Song } from '../src/import/song';
+import { findStrumming, PRESETS } from '../src/import/strumming';
 
 const TONES: Record<string, number[]> = { C: [48, 52, 55, 60], G: [43, 50, 55, 59], D: [50, 57, 62, 66], Em: [40, 47, 52, 55], A: [45, 52, 57, 61], Am: [45, 52, 57, 60], F: [41, 48, 53, 57], Dm: [50, 57, 62, 65] };
 
@@ -59,6 +59,16 @@ describe('hearing a song', () => {
     expect(songOf(150, 4, ['D', 'G', 'Em', 'A'], 'd.du.udu').heardStrum).toBe('d.du.udu');
     expect(songOf(132, 3, ['G', 'Em', 'C', 'D'], 'd.d.d.').heardStrum).toBe('d.d.d.');
   });
+
+  it.each([66, 84, 99, 104, 150])('hears down and up as they were played, also at %i beats per minute', (bpm) => {
+    for (const meter of [3, 4] as const) {
+      const beats = Array.from({ length: 30 * meter }, (_, i) => 0.8 + (i * 60) / bpm);
+      const heard = (bar: string) => findStrumming(record(bpm, meter, ['G'], bar, 30).curve, { bpm, meter, downbeat: 0, beats });
+      for (const { bar } of PRESETS[meter]) expect(heard(bar)).toBe(bar);
+      // Only strokes between the half beats make the hand go twice as fast.
+      if (bpm < 100) for (const bar of ['d.dud.dud.dud.du', 'd..ud.dud..ud.du']) expect(heard(bar.slice(0, 4 * meter))).toBe(bar.slice(0, 4 * meter));
+    }
+  });
 });
 
 describe('strumming', () => {
@@ -80,6 +90,15 @@ describe('strumming', () => {
   it('works for songs saved before patterns existed', () => {
     const { heardStrum: _, version: __, ...old } = song;
     expect(arrange(old, 'chords', 'full').chart.notes.length).toBeGreaterThan(100);
+  });
+
+  it('rewrites the slow patterns of version 2 and leaves the corrections of the player alone', () => {
+    const old = { ...song, version: 2, heardStrum: 'd...d.d...d.d.d.', strum: 'd...d..ud.d.d.d.', chords: ['F#m', ...song.chords.slice(1)] };
+    expect(upToDate(old)).toEqual({ ...old, version: 3, heardStrum: 'd.du.udu' });
+    // Strokes between the half beats, or two slots per beat from the start: as before.
+    for (const heardStrum of ['d.dud.dud.dud.du', 'd.d.d.d.']) expect(upToDate({ ...old, heardStrum })).toEqual({ ...old, version: 3, heardStrum });
+    // Version 1 heard less, so it is still offered to be heard again.
+    expect(upToDate({ ...old, version: 1 }).version).toBe(1);
   });
 
   it('keeps its shape when beats and bars are corrected', () => {

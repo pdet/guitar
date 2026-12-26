@@ -4,7 +4,7 @@ import type { Rhythm } from './rhythm';
 /**
  * A strumming pattern is one bar, written as one character per slot: `d` down, `u` up, `.` nothing.
  * The hand swings evenly all the time, down on even slots and up on odd ones, and touches the
- * strings only where the pattern says so. Slots are half beats, or quarter beats in slow songs.
+ * strings only where the pattern says so. Slots are half beats, or quarter beats where a slow song needs them.
  */
 export type Strumming = string;
 
@@ -14,10 +14,10 @@ export const slotsPerBeat = (bpm: number) => (bpm > FAST ? 2 : 4);
 
 export const PRESETS: Record<3 | 4, { name: string; bar: Strumming }[]> = {
   4: [
-    { name: 'Old faithful', bar: 'd.du.udu' },
+    { name: 'Campfire pattern', bar: 'd.du.udu' },
     { name: 'Down on every beat', bar: 'd.d.d.d.' },
     { name: 'Down, down-up', bar: 'd.dud.du' },
-    { name: 'Train', bar: 'dudududu' },
+    { name: 'Steady eighths', bar: 'dudududu' },
     { name: 'Push', bar: 'd..u..d.' },
     { name: 'Push and answer', bar: 'd..u.udu' },
     { name: 'Long, then up', bar: 'd..ud..u' },
@@ -27,10 +27,10 @@ export const PRESETS: Record<3 | 4, { name: string; bar: Strumming }[]> = {
   ],
   3: [
     { name: 'Waltz', bar: 'd.d.d.' },
-    { name: 'Waltz with a lift', bar: 'd.dudu' },
+    { name: 'Folk waltz', bar: 'd.dudu' },
     { name: 'One long, one lift', bar: 'd..ud.' },
     { name: 'One per bar', bar: 'd.....' },
-    { name: 'Folk waltz', bar: 'd.d.du' },
+    { name: 'Waltz with a lift', bar: 'd.d.du' },
     { name: 'All six', bar: 'dududu' },
   ],
 };
@@ -72,9 +72,13 @@ export function findStrumming(curve: Float32Array, rhythm: Rhythm): Strumming {
   const profile = strumProfile(curve, rhythm, slots);
   const usual = patternsFor(rhythm.meter, slots).filter((bar) => profile.every((v, k) => (bar[k] === '.' ? v <= SURE : v >= REST || k === 0)));
   const gap = (bar: Strumming) => profile.reduce((sum, v, k) => sum + Math.abs((bar[k] === '.' ? 0 : 1) - Math.min(1, Math.max(0, (v - REST) / (SURE - REST)))), 0);
-  if (usual.length) return usual.reduce((a, b) => (gap(b) < gap(a) - 1e-9 ? b : a));
-  return profile.map((v, k) => (k === 0 || v >= 0.3 ? stroke(k) : '.')).join('');
+  const found = usual.length ? usual.reduce((a, b) => (gap(b) < gap(a) - 1e-9 ? b : a)) : profile.map((v, k) => (k === 0 || v >= 0.3 ? stroke(k) : '.')).join('');
+  return slots === 4 ? unhurried(found) : found;
 }
+
+/** With nothing played between the half beats, the hand swings once per beat: down on it, up in between. */
+export const unhurried = (bar: Strumming): Strumming =>
+  [...bar].some((c, k) => k % 2 && c !== '.') ? bar : [...bar].filter((_, k) => k % 2 === 0).map((c, k) => (c === '.' ? c : stroke(k))).join('');
 
 /** The hand is always on its way down on even slots and up on odd ones. */
 export const stroke = (slot: number): 'd' | 'u' => (slot % 2 ? 'u' : 'd');

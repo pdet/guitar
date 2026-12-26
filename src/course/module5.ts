@@ -68,7 +68,7 @@ export const MODULE_5: Lesson[] = [
     name: 'The pinch',
     summary: 'Two strings at the same moment.',
     steps: [
-      tell('Thumb meets finger', ['Until now every note came alone. A pinch plays a low and a high string together: the thumb pushes down while a finger pulls up, as if picking up a coin.', 'On the lane, two gems side by side belong together.'], hand('C'), ['C']),
+      tell('Thumb meets finger', ['Until now every note came alone. A pinch plays a low and a high string together: the thumb pushes down while a finger pulls up, as if picking up a coin.', 'On the neck, two gems side by side belong together.'], hand('C'), ['C']),
       learn('Pinch and answer', 'Pinch, then fill in with the two middle strings.', pick(PINCH, 'C C G G'), { boxes: ['C', 'G'] }),
       time('Pinch in time', 'Both notes should land as one sound.', pick(PINCH, 'C Am D G C Am D G'), 92, { chords: 'C Am D G C Am D G' }),
     ],

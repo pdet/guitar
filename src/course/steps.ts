@@ -16,6 +16,9 @@ export const learn = (title: string, text: string | string[], chart: string, ext
 /** In time with the click. */
 export const time = (title: string, text: string | string[], chart: string, bpm: number, extra: Extra = {}): Step => ({ kind: 'play', mode: 'beat', title, text: lines(text), chart, bpm, speeds: [0.6, 0.8, 1], ...extra });
 
+/** For a song well above everything before it. The second speed is the one to begin with. */
+export const GENTLE = [0.55, 0.7, 0.85, 1];
+
 /** The hand on a chord, on the 3D guitar. */
 export const hand = (chord: string): GuitarView => ({ focus: 'frets', fingers: chordShape(chord).filter((p) => p.fret > 0) });
 

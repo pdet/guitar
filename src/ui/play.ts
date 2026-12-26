@@ -5,10 +5,12 @@ import { Session, type SessionNote, type SessionResult } from '../game/session';
 import { FINGER_NAME, noteName, OPEN_MIDI, shiftChord, STRING_COLOR, STRING_NUMBERS } from '../music';
 import type { Stage } from '../scene/stage';
 import { button, h } from './dom';
+import { handPictures } from './hands';
 import { NeckDiagram } from './neck';
-import { strumRow } from './strumrow';
+import { clearPreview } from './preview';
+import { isStrummed, reach, strumLane } from './strumlane';
 
-/** Anything that can be played on the highway. */
+/** Anything that can be played on the neck or on the strumming lane. */
 export interface Piece {
   title: string;
   /** wait: notes stop at the line until played. beat: keep time. */
@@ -20,17 +22,17 @@ export interface Piece {
   band?: ChordSpan[];
   /** Semitones the capo raises every string. */
   capo?: number;
+  /** The beats of a real recording, never quite even. `strong` opens a bar. */
+  pulses?: { beat: number; strong: boolean }[];
   /** A recording to play along to, already at the chosen speed, starting on beat 0. */
-  recording?: { buffer: AudioBuffer; pulses: { beat: number; strong: boolean }[] };
-  /** One bar of strumming, shown as arrows. */
-  strum?: string;
+  recording?: AudioBuffer;
   /** Words to show, in order, from their beat on. */
   lyrics?: { beat: number; text: string }[];
 }
 
 export type PlayOutcome = SessionResult | 'quit' | 'restart' | 'skip';
 
-/** Runs one chart on the highway until it ends or the player leaves. */
+/** Runs one chart until it ends or the player leaves. */
 export function play(
   ui: HTMLElement,
   stage: Stage,
@@ -39,37 +41,41 @@ export function play(
   { speed = 1, demo }: { speed?: number; demo: boolean },
 ): Promise<PlayOutcome> {
   return new Promise((resolve) => {
-    const { chart, meter = 4, capo = 0 } = piece;
+    const { chart, meter = 4, capo = 0, pulses } = piece;
     const bpm = piece.bpm * speed;
     const timed = demo || piece.mode === 'beat';
     const spb = 60 / bpm;
     const track = audio.track();
-    const neck = new NeckDiagram();
+    // Strums run along the lane, with chord pictures below. Everything else comes down the neck.
+    const lane = isStrummed(chart.notes) ? strumLane(chart.notes, { meter, pulses, waits: !timed }) : null;
+    const hands = lane && handPictures(chart.notes);
+    const neck = lane ? null : new NeckDiagram();
 
     // --- HUD
     const score = h('div', { class: 'score' }, '0');
     const chip = h('span', { class: 'mult' }, '1×');
     const streak = h('span', { class: 'streak' }, '');
     const bar = h('i');
-    const call = h('div', { class: 'call', 'aria-live': 'polite' });
+    // In time there are several verdicts a second, far too many to be read aloud.
+    const call = h('div', { class: 'call', 'aria-live': timed ? null : 'polite' });
     const hint = h('div', { class: 'hint', 'aria-live': 'polite' });
     const count = h('div', { class: 'count' });
     const name = h('div', { class: 'now-name' });
     const how = h('div', { class: 'now-how' });
+    /** Note by note the music waits, so a screen reader has to say for what. */
+    const due = h('p', { class: 'unseen', role: 'status' });
+    const called = (n: SessionNote) => n.chord ?? noteName(n.midi - capo);
+    /** The note that the instruction is about. */
+    let told: SessionNote | null = null;
+    const tell = (n: SessionNote) => {
+      if (n === told) return;
+      how.textContent = describe(n);
+      const spoken = `${called(n)}. ${how.textContent}.`;
+      if (!timed && spoken !== due.textContent) due.textContent = spoken;
+      told = n;
+    };
     const heard = h('b', {}, '–');
     const level = h('i');
-    const strums = piece.strum ? strumRow(piece.strum, meter) : null;
-    const pulses = piece.recording?.pulses;
-    /** Beats since the bar began. The beats of a recording are never quite even. */
-    let pulse = 0;
-    let opened = 0;
-    const placeInBar = (beat: number) => {
-      if (!pulses || beat < (pulses[0]?.beat ?? 0)) return ((beat % meter) + meter) % meter;
-      while (pulse + 1 < pulses.length && pulses[pulse + 1]!.beat <= beat) if (pulses[++pulse]!.strong) opened = pulse;
-      const from = pulses[pulse]!.beat;
-      const length = (pulses[pulse + 1]?.beat ?? from + 1) - from;
-      return pulse - opened + Math.min(0.999, (beat - from) / length);
-    };
     const words = piece.lyrics ?? [];
     const line = h('p');
     const following = h('p');
@@ -82,40 +88,59 @@ export function play(
       line.textContent = words[now]?.text ?? '';
       following.textContent = words[now + 1]?.text ?? '';
     };
+    const lyrics = words.length ? h('div', { class: 'lyrics' }, line, following) : null;
+    const ear = h('div', { class: 'ear', hidden: demo }, h('span', {}, 'I hear '), heard, h('div', { class: 'meter' }, level));
+    const strip = lane && h('div', { class: 'hud-lane' }, lane.element);
+    const pauseButton = button(demo ? 'Stop' : 'Pause', () => pause());
     const hud = h(
       'section',
-      { class: 'hud' },
+      { class: `hud${lane ? ' strummed' : ''}` },
       h('div', { class: 'hud-score', hidden: demo }, score, h('div', { class: 'hud-streak' }, chip, streak)),
       h('div', { class: 'hud-title' }, h('span', {}, demo ? `Listen: ${piece.title}` : piece.title), h('div', { class: 'progress' }, bar)),
-      h('div', { class: 'hud-buttons' }, demo ? null : button('Skip', () => leave('skip')), button(demo ? 'Stop' : 'Pause', () => pause())),
-      words.length ? h('div', { class: 'lyrics' }, line, following) : null,
-      count,
-      call,
-      hint,
-      h(
-        'div',
-        { class: `hud-neck${strums ? ' strummed' : ''}` },
-        h('div', { class: 'now' }, name, how),
-        strums ? h('div', {}, strums.element, neck.element) : neck.element,
-        h('div', { class: 'ear', hidden: demo }, h('span', {}, 'I hear '), heard, h('div', { class: 'meter' }, level)),
-      ),
+      h('div', { class: 'hud-buttons' }, demo ? null : button('Skip', () => leave('skip')), pauseButton),
+      ...(hands
+        ? [h('div', { class: 'air' }, count, call, hint), strip, lyrics, h('div', { class: 'hud-hands' }, hands.element, how, ear)]
+        : [lyrics, count, call, hint, h('div', { class: 'hud-neck' }, h('div', { class: 'now' }, name, how), neck!.element, ear)]),
+      due,
     );
+    clearPreview(stage);
     ui.replaceChildren(hud);
+    pauseButton.focus();
 
     // --- game
     const roundTrip = audio.roundTrip;
-    /** What was heard lately, on the chart's clock, to explain misses. */
-    const recent: { what: number | string; at: number }[] = [];
     let unheard = 0;
+    const hears = (what: string) => {
+      heard.textContent = what;
+      unheard = 0;
+    };
+    let callTimer = 0;
+    let readBy = 0;
     const flashCall = (word: string, cls: string) => {
+      const standing = call.classList.contains('show') && call.textContent === word;
+      if (!lane) {
+        call.className = 'call';
+        void call.offsetWidth; // restart the animation
+      } else if (!standing) {
+        // Strokes come up to five times a second. Praise waits until the last word has been read,
+        // but not for long after a miss, which is only known when the next stroke is due.
+        const wait = readBy - performance.now();
+        if (timed && cls !== 'miss' && wait > 0) {
+          clearTimeout(callTimer);
+          callTimer = window.setTimeout(() => flashCall(word, cls), wait);
+          return;
+        }
+        readBy = performance.now() + (cls === 'miss' ? 300 : 700);
+      }
       call.textContent = word;
-      call.className = 'call';
-      void call.offsetWidth; // restart the animation
       call.className = `call show ${cls}`;
+      if (!lane) return;
+      clearTimeout(callTimer);
+      callTimer = window.setTimeout(() => call.classList.remove('show'), 1100);
     };
     let hintTimer = 0;
     const showHint = (message: string) => {
-      hint.textContent = message;
+      if (hint.textContent !== message) hint.textContent = message;
       hint.classList.add('show');
       clearTimeout(hintTimer);
       hintTimer = window.setTimeout(() => hint.classList.remove('show'), piece.mode === 'wait' ? 6000 : 2200);
@@ -130,23 +155,24 @@ export function play(
       stage.highway.charge = stage.world.aurora;
     };
 
+    const board = lane ?? stage.highway;
     const session = new Session(
       chart,
       piece.mode,
       bpm,
       {
         hit(note) {
-          stage.highway.hit(note.id, note.grade === 'perfect' ? 1 : 0.4);
+          board.hit(note.id, note.grade === 'perfect' ? 1 : 0.4);
           hint.classList.remove('show');
-          if (!demo) flashCall(praise(note, piece.mode), note.grade!);
+          hears(called(note));
+          if (!demo) flashCall(piece.mode === 'beat' ? praise(note) : note.wrongTries ? 'Got it' : called(note), note.grade!);
           refresh();
         },
-        miss(note) {
-          stage.highway.miss(note.id);
-          const due = note.beat * spb;
-          const near = recent.find((r) => r.what === (note.tones ? sounding(note, capo) : note.midi) && Math.abs(r.at - due) < Math.min(0.7, spb * 0.8));
-          flashCall(near ? (near.at < due ? 'Too early' : 'Too late') : 'Missed', 'miss');
-          if (++unheard >= 4) showHint('I cannot hear your guitar. Move closer to the microphone, or check it in Settings.');
+        miss(note, off) {
+          board.miss(note.id);
+          flashCall(off === undefined ? 'Missed' : off < 0 ? 'Too early' : 'Too late', 'miss');
+          if (off !== undefined) unheard = 0;
+          else if (++unheard >= 4) showHint('I cannot hear your guitar. Move closer to the microphone, or check it in Settings.');
           refresh();
         },
         // On speakers the sound check measured the delay exactly, so there is nothing to guess.
@@ -160,7 +186,7 @@ export function play(
               },
             }),
         wrong(note, what) {
-          if (note.state === 'missed') stage.highway.miss(note.id);
+          if (note.state === 'missed') board.miss(note.id);
           flashCall('Not quite', 'miss');
           showHint(typeof what === 'string' ? explainChord(note, what, capo) : explain(note, what - capo));
           refresh();
@@ -170,21 +196,25 @@ export function play(
       demo,
     );
 
-    stage.highway.load(chart.notes, { meter, pulses: piece.recording?.pulses });
-    stage.highway.show(true);
-    stage.setShot({ kind: 'play' });
+    if (strip) stage.setShot({ kind: 'camp', ground: () => strip.getBoundingClientRect().top / innerHeight });
+    else {
+      stage.highway.load(chart.notes, { meter, pulses });
+      stage.highway.show(true);
+      stage.setShot({ kind: 'play' });
+    }
     refresh();
 
     const zero = audio.now + 0.9 + meter * spb;
     if (timed) {
-      // A recording keeps time by itself after the count-in.
-      for (let b = -meter; b < (piece.recording ? 0 : chart.beats); b++) track.click(zero + b * spb, ((b % meter) + meter) % meter === 0);
-      if (piece.recording) track.recording(piece.recording.buffer, zero);
-      if (piece.band) track.band(piece.band, zero, spb, meter);
+      for (let b = -meter; b < (pulses ? 0 : chart.beats); b++) track.click(zero + b * spb, ((b % meter) + meter) % meter === 0);
+      // A recording keeps time by itself after the count-in. Without it the clicks follow its beats.
+      if (!piece.recording) for (const p of pulses ?? []) if (p.beat >= 0 && p.beat < chart.beats) track.click(zero + p.beat * spb, p.strong);
+      if (piece.recording) track.recording(piece.recording, zero);
+      if (piece.band) track.band(piece.band, zero, spb, meter, chart.notes.some((n) => Math.abs((n.beat % 1) - 2 / 3) < 0.01));
       if (demo) {
         for (const n of chart.notes) {
           const length = n.beats * spb * 1.05;
-          if (n.shape) track.strum(n.shape.map((p) => OPEN_MIDI[p.string] + p.fret + capo), zero + n.beat * spb, length, n.up ?? false);
+          if (n.shape) track.strum(n.shape.filter((p) => reach(n).includes(p.string)).map((p) => OPEN_MIDI[p.string] + p.fret + capo), zero + n.beat * spb, length, n.up ?? false);
           else track.pluck(n.midi, zero + n.beat * spb, length, n.technique && n.technique !== 'harmonic' ? 0.45 : 0.8);
         }
       }
@@ -206,46 +236,47 @@ export function play(
       } else {
         session.advance(dt);
       }
-      strums?.light(placeInBar(session.beat));
       if (words.length) showWords(session.beat);
       const pending = session.notes.filter((n) => n.state === 'pending');
-      const now = pending[0];
-      neck.show(now, pending[1]);
-      name.textContent = now ? (now.chord ?? noteName(now.midi - capo)) : '';
-      name.style.color = now ? STRING_COLOR[now.string] : '';
-      how.textContent = now ? describe(now) : '';
+      if (neck) {
+        const now = pending[0];
+        neck.show(now, pending[1]);
+        name.textContent = now ? called(now) : '';
+        name.style.color = now ? STRING_COLOR[now.string] : '';
+        if (now) tell(now);
+        else how.textContent = '';
+      }
+      if (hands) {
+        const until = hands.show(session.beat);
+        // In time the arrows say up or down; words about it would only flicker.
+        const now = pending.find((n) => n.beat > session.beat - 0.1 && !(timed && n.up));
+        if (now && now.beat < until) tell(now);
+      }
       bar.style.width = `${Math.min(100, Math.max(0, (session.beat / chart.beats) * 100))}%`;
       return session.beat;
     };
-    stage.onFrame = tick;
+    stage.onFrame = (dt) => {
+      const beat = tick(dt);
+      lane?.update(dt, beat);
+      return beat;
+    };
 
     // --- microphone
+    // A stroke that counts is named by what it counted for, any other by what it sounded like.
     const onPluck = (p: Pluck) => {
       if (paused || over) return;
-      if (p.final) {
-        const midi = pluckHeard(p);
-        // While a chord is due, single notes of the strum mean nothing.
-        if (midi !== null && !session.target?.tones) {
-          heard.textContent = noteName(midi);
-          unheard = 0;
-          recent.unshift({ what: midi, at: p.time - zero - roundTrip });
-          recent.length = Math.min(recent.length, 8);
-        }
-      }
       session.pluck(p, p.time - zero - roundTrip);
+      // While a chord is due, single notes of the strum mean nothing.
+      if (!p.final || session.used.has(p.id) || session.target?.tones) return;
+      const midi = pluckHeard(p);
+      if (midi !== null) hears(noteName(midi - capo));
     };
     const onStrum = (st: Strum) => {
       if (paused || over) return;
-      if (st.final && session.target?.tones) {
-        const chord = strumHeard(st);
-        if (chord !== null) {
-          heard.textContent = shiftChord(chord, -capo);
-          unheard = 0;
-          recent.unshift({ what: chord, at: st.time - zero - roundTrip });
-          recent.length = Math.min(recent.length, 8);
-        }
-      }
       session.strum(st, st.time - zero - roundTrip);
+      if (!st.final || session.used.has(st.id) || !session.target?.tones) return;
+      const chord = strumHeard(st);
+      if (chord !== null) hears(shiftChord(chord, -capo));
     };
     const onFrame = (f: PitchFrame) => {
       level.style.width = `${Math.max(0, Math.min(100, (f.level + 75) * 1.7))}%`;
@@ -271,17 +302,20 @@ export function play(
         { class: 'veil' },
         h(
           'div',
-          { class: 'sign small', role: 'dialog', 'aria-label': title },
+          { class: 'sign small', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
           h('h2', {}, title),
           h('div', { class: 'stack' }, button('Keep playing', resume, 'primary'), button('Start over', () => leave('restart')), button('Skip this exercise', () => leave('skip')), button('Back to the lesson', () => leave('quit'))),
         ),
       );
-      hud.append(menu);
+      ui.append(menu);
+      hud.inert = true;
       menu.querySelector('button')!.focus();
     };
     const resume = () => {
       menu?.remove();
       menu = null;
+      hud.inert = false;
+      pauseButton.focus();
       void (async () => {
         await audio.ctx.resume();
         if (!audio.micReady) await audio.openMic().catch(() => undefined);
@@ -290,6 +324,8 @@ export function play(
       })();
     };
     const onKey = (e: KeyboardEvent) => {
+      // A key held a moment too long must not press the next button as well.
+      if (e.repeat && (e.key === 'Enter' || e.key === 'Escape')) return e.preventDefault();
       if (e.key !== 'Escape') return;
       if (paused) resume();
       else pause();
@@ -311,20 +347,22 @@ export function play(
       removeEventListener('keydown', onKey);
       document.removeEventListener('visibilitychange', onHide);
       clearTimeout(hintTimer);
+      clearTimeout(callTimer);
       track.stop();
       void audio.ctx.resume();
       setTimeout(() => {
         stage.highway.show(false);
         stage.world.aurora = 0;
         stage.highway.charge = 0;
+        stage.onFrame = () => session.beat;
+        lane?.destroy();
         resolve(outcome);
       }, delay);
     };
   });
 }
 
-function praise(note: SessionNote, mode: 'wait' | 'beat') {
-  if (mode === 'wait') return note.wrongTries ? 'Got it' : (note.chord ?? noteName(note.midi));
+function praise(note: SessionNote) {
   if (note.grade === 'perfect') return 'Perfect';
   const side = (note.delta ?? 0) < 0 ? 'early' : 'late';
   return note.grade === 'good' ? `Good, a bit ${side}` : `Too ${side}`;
@@ -334,17 +372,21 @@ function praise(note: SessionNote, mode: 'wait' | 'beat') {
 const sounding = (n: SessionNote, capo: number) => shiftChord(n.chord!.replace(/^([A-G]#?m?)(?!aj).*$/, '$1'), capo);
 
 export function explainChord(note: SessionNote, heard: string, capo: number): string {
-  if (heard === sounding(note, capo)) return `Nearly. Strum all ${note.shape!.length} strings of ${note.chord} so every one rings.`;
+  if (heard === sounding(note, capo)) return `Nearly. Strum ${note.light ? 'the thin' : `all ${note.shape!.length}`} strings of ${note.chord} so every one rings.`;
   return `That sounded like ${shiftChord(heard, -capo)}. You are looking for ${note.chord}.`;
 }
 
-function describe(n: SessionNote) {
+export function describe(n: SessionNote) {
   if (n.together) return `Pluck strings ${n.shape!.map((p) => p.string).join(' and ')} together`;
   if (n.technique === 'hammer') return `Hammer finger ${n.finger} onto fret ${n.fret}. Do not pluck`;
   if (n.technique === 'pull') return `Pull off to ${n.fret ? `fret ${n.fret}` : 'the open string'}. Do not pluck`;
   if (n.technique === 'slide') return `Slide to fret ${n.fret}. Do not pluck`;
   if (n.technique === 'harmonic') return `String ${n.string}: touch it lightly right above the wire of fret ${n.fret}`;
-  if (n.shape) return n.up ? 'Strum up' : n.shape.length === 6 ? 'Strum all strings' : `Strum the ${n.shape.length} thinnest strings`;
+  if (n.light) return 'Brush the thin strings lightly';
+  if (n.shape) {
+    const [first, last] = [n.shape[0]!.string, n.shape.at(-1)!.string];
+    return n.up ? 'Strum up' : last > 1 ? `Strum only strings ${first} to ${last}` : first === 6 ? 'Strum all strings' : `Strum from string ${first}`;
+  }
   if (n.fret === 0) return `String ${n.string}, open`;
   return `String ${n.string}, fret ${n.fret}, ${FINGER_NAME[n.finger]} finger`;
 }

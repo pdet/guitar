@@ -8,9 +8,11 @@ import { PRESETS, stroke } from '../import/strumming';
 import { shiftChord } from '../music';
 import { saved } from '../progress';
 import type { Stage } from '../scene/stage';
+import { keepFocus } from './focus';
 import { button, flames, h } from './dom';
 import { LessonRunner } from './lesson';
 import type { Piece } from './play';
+import { besideCard, clearPreview, showPreview } from './preview';
 import { strumRow } from './strumrow';
 import { tapLines } from './taplines';
 
@@ -85,6 +87,7 @@ export class SongBook {
       this.add([...(picker.files ?? [])]);
       picker.value = '';
     } } });
+    const add = button('Add a song', () => picker.click(), 'primary');
     const draw = async () => {
       const songs = await listSongs().catch(() => []);
       const busy = this.work.map((job) =>
@@ -106,38 +109,58 @@ export class SongBook {
           h('span', { class: 'stop-name' }, song.title, h('small', {}, `${clock(song.seconds)}, ${Math.round(song.bpm)} beats/min`)),
           saved.stars[keyOf(song)] ? flames(saved.stars[keyOf(song)]!, 18) : null)),
       );
-      list.replaceChildren(...busy, ...rows);
+      keepFocus(list, () => list.replaceChildren(...busy, ...rows), add);
       if (!busy.length && !rows.length) list.append(h('li', { class: 'empty' }, 'Drop an MP3 anywhere on this page, or choose one. I work out the chords and the tune, and you play along with the recording.'));
     };
     this.refresh = () => void draw();
     void draw();
     return [
       list,
-      h('footer', {}, h('p', { class: 'about' }, 'Songs stay on this computer. Nothing is uploaded.'), picker, button('Add a song', () => picker.click(), 'primary')),
+      h('footer', {}, h('p', { class: 'about' }, 'Songs stay on this computer. Nothing is uploaded.'), picker, add),
     ];
   }
 
-  private open(start: Song) {
+  /** The keyboard is on the button that says `on`, to do the same once more. */
+  private open(start: Song, on?: 'Play' | 'Listen' | 'Practice it') {
     const { stage } = this;
     let song = start;
     const choice: Choice = this.choices.get(song.id) ?? { part: song.clarity > CLEAR ? 'melody' : 'chords', level: 'easy', strums: 'full', speed: 1, mode: 'beat', section: null };
     this.choices.set(song.id, choice);
 
-    const title = h('input', { class: 'song-title', value: song.title, 'aria-label': 'Song title', maxlength: 80, on: { change: () => update({ ...song, title: title.value.trim() || song.title }) } });
+    const title = h('input', { class: 'song-title', value: song.title, 'aria-label': 'Song title', maxlength: 80, on: { change: () => keep({ ...song, title: title.value.trim() || song.title }) } });
     const note = h('p', { class: 'song-note', 'aria-live': 'polite' });
-    const grid = h('ol', { class: 'bars', 'aria-label': 'Chords, bar by bar' });
+    /** The bar that Tab leads to. The arrow keys go on from there, or it would take a hundred Tabs to reach Play. */
+    let reached = 0;
+    const barButton = (i: number) => grid.children[i]?.querySelector('button');
+    const grid: HTMLElement = h('ol', { class: 'bars', 'aria-label': 'Chords, bar by bar', on: {
+      focusin: (e) => {
+        barButton(reached)!.tabIndex = -1;
+        reached = [...grid.children].indexOf((e.target as HTMLElement).closest('li')!);
+        barButton(reached)!.tabIndex = 0;
+      },
+      keydown: (e) => {
+        const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4 }[(e as KeyboardEvent).key];
+        const to = step && barButton(reached + step);
+        if (!to) return;
+        e.preventDefault();
+        to.focus();
+      },
+    } });
     const options = h('div', { class: 'options' });
     const fixes = h('div', { class: 'fixes' });
     const again = h('div', { class: 'again' });
-    const body = h('div', { class: 'song-body' });
+    const body = h('div', { class: 'card-body' });
     const pattern = h('div', { class: 'pattern' });
     const wordsTitle = h('summary');
     const words = h('div', { class: 'words' });
     const levelOf = () => (choice.part === 'chords' ? choice.strums : choice.level);
 
-    const update = (next: Song) => {
+    const keep = (next: Song) => {
       song = next;
       void saveSong(song).catch(() => (note.textContent = PROBLEM.storage));
+    };
+    const update = (next: Song) => {
+      keep(next);
       draw();
     };
 
@@ -158,8 +181,13 @@ export class SongBook {
     };
 
     const draw = () => {
+      // The page may be gone by the time the recording is ready or the words are tapped.
+      if (body.isConnected) keepFocus(body, redraw);
+    };
+    const redraw = () => {
       const bars = barsOf(song);
       if (choice.section && choice.section.from >= bars.length) choice.section = null;
+      reached = Math.min(reached, bars.length - 1);
       const capo = choice.part === 'chords' ? (song.capo ?? bestCapo(song)) : 0;
       const arrangement = arrange(song, choice.part, levelOf(), choice.section ?? undefined);
       const nothing = arrangement.chart.notes.length === 0;
@@ -198,7 +226,7 @@ export class SongBook {
           const names = bar.chords.map((c) => (c ? shiftChord(c, -capo) : ''));
           const shown = names.filter((c, k) => k === 0 || c !== names[k - 1]);
           const chosen = !choice.section || (i >= choice.section.from && i < choice.section.to);
-          return h('li', { class: chosen ? '' : 'outside' }, h('button', { type: 'button', 'aria-label': `Bar ${i + 1}: ${shown.map((c) => c || 'nothing').join(', ')}`, on: { click: () => this.editBar(song, bar, i, capo, update) } }, h('small', {}, String(i + 1)), ...shown.map((c) => h('b', {}, c || '·'))));
+          return h('li', { class: chosen ? '' : 'outside' }, h('button', { type: 'button', tabindex: i === reached ? 0 : -1, 'aria-label': `Bar ${i + 1}: ${shown.map((c) => c || 'nothing').join(', ')}`, on: { click: () => this.editBar(song, bar, i, capo, update) } }, h('small', {}, String(i + 1)), ...shown.map((c) => h('b', {}, c || '·'))));
         }),
       );
       body.scrollTop = scroll;
@@ -210,7 +238,12 @@ export class SongBook {
         button(`Count ${song.meter === 4 ? 3 : 4} beats per bar`, () => update(setMeter(song, song.meter === 4 ? 3 : 4))),
         button('Work it all out again', () => void listenAgain()),
       );
-      stage.highway.load(arrangement.chart.notes.slice(0, 60), { meter: song.meter, pulses: arrangement.pulses });
+      besideCard(() => {
+        if (innerWidth > 1000) return showPreview(this.ui, stage, arrangement.chart.notes.slice(0, 60), { meter: song.meter, pulses: arrangement.pulses }, 620);
+        clearPreview(stage);
+        stage.onFrame = () => -1;
+        stage.setShot({ kind: 'play' }, 0, true);
+      });
     };
 
     const drawPattern = () => {
@@ -221,12 +254,13 @@ export class SongBook {
       const own = bar !== song.heardStrum && !known.some((p) => p.bar === bar);
       const menu: [string, string][] = [...(song.heardStrum ? [[song.heardStrum, 'As in the recording'] as [string, string]] : []), ...known.map((p): [string, string] => [p.bar, p.name]), ...(own ? [[bar, 'Your own'] as [string, string]] : [])];
       pattern.replaceChildren(
-        strumRow(bar, song.meter, (slot) => update({ ...song, strum: [...bar].map((c, k) => (k === slot ? (c === '.' ? stroke(k) : '.') : c)).join('') })).element,
+        strumRow(bar, song.meter, (slot) => update({ ...song, strum: [...bar].map((c, k) => (k === slot ? (c === '.' ? stroke(k) : '.') : c)).join('') })),
         h('div', { class: 'pattern-side' }, choose('Pattern', menu, bar, (v) => update({ ...song, strum: v })), button('Practice it', () => void practise())),
       );
     };
 
     const practise = async () => {
+      body.inert = true;
       const bar = strumOf(song);
       const capo = song.capo ?? bestCapo(song);
       const names = barsOf(song).map((b) => (b.chords[0] ? shiftChord(b.chords[0], -capo) : ''));
@@ -239,7 +273,7 @@ export class SongBook {
         const four = names.slice(i, i + 4);
         if (four.every(Boolean) && new Set(four).size > new Set(run).size) run = four;
       }
-      const common = { kind: 'play' as const, mode: 'beat' as const, bpm: song.bpm, meter: song.meter, capo, chart: '', strum: bar, speeds: [0.5, 0.7, 1] };
+      const common = { kind: 'play' as const, mode: 'beat' as const, bpm: song.bpm, meter: song.meter, capo, chart: '', speeds: [0.5, 0.7, 1] };
       const lesson: Lesson = {
         id: `${keyOf(song)}-strum`,
         name: 'Strumming',
@@ -250,14 +284,15 @@ export class SongBook {
         ],
       };
       await new LessonRunner(this.ui, stage, this.audio, lesson, '♪', { exit: 'Back to the song' }).run();
-      this.open(song);
+      this.open(song, 'Practice it');
     };
 
     const listenAgain = async () => {
-      again.replaceChildren(h('p', {}, 'Listening to the song again.'));
+      const part = h('p', { tabindex: '-1' }, 'Listening to the song again.');
+      again.replaceChildren(part);
       again.hidden = false;
+      part.focus();
       play.disabled = listen.disabled = true;
-      const part = again.firstElementChild!;
       try {
         const fresh = await hearAgain(this.audio.ctx, song, (p) => (part.textContent = `Listening to the song again, ${Math.round(p * 100)}%`));
         this.choices.delete(song.id);
@@ -294,10 +329,18 @@ export class SongBook {
             }), h('p', { class: 'about' }, 'They stay on this computer.'))]),
       );
     };
+    /** Whether the player left the page, or opened a bar, while the recording was fetched. */
+    const elsewhere = () => {
+      const dialog = document.querySelector('dialog');
+      // Not before, or the keyboard would not find back to the bar.
+      dialog?.addEventListener('close', draw);
+      return dialog !== null || !body.isConnected;
+    };
     const tap = async () => {
       note.textContent = 'One moment, getting the recording ready.';
       try {
         const recording = await recordingOf(this.audio.ctx, song, 0, song.seconds, 1);
+        if (elsewhere()) return;
         const timed = await tapLines(this.audio, recording, song.lyrics ?? []);
         if (timed) update({ ...song, lyrics: timed });
         else draw();
@@ -310,8 +353,8 @@ export class SongBook {
     const make = async (speed: number): Promise<Piece> => {
       const a = arrange(song, choice.part, levelOf(), choice.section ?? undefined);
       const lyrics = (song.lyrics ?? []).flatMap(({ text, at }) => (at === null || at < a.start - 6 || at >= a.end ? [] : [{ text, beat: ((at - a.start) * song.bpm) / 60 }]));
-      const recording = choice.mode === 'beat' ? { buffer: await recordingOf(this.audio.ctx, song, a.start, a.end, speed), pulses: a.pulses } : undefined;
-      return { title: song.title, mode: choice.mode, chart: a.chart, bpm: song.bpm, meter: song.meter, capo: a.capo, ...(choice.part === 'chords' && choice.strums === 'full' ? { strum: strumOf(song) } : {}), ...(lyrics.length ? { lyrics } : {}), ...(recording ? { recording } : {}) };
+      const recording = choice.mode === 'beat' ? await recordingOf(this.audio.ctx, song, a.start, a.end, speed) : undefined;
+      return { title: song.title, mode: choice.mode, chart: a.chart, bpm: song.bpm, meter: song.meter, capo: a.capo, pulses: a.pulses, ...(lyrics.length ? { lyrics } : {}), ...(recording ? { recording } : {}) };
     };
     const go = async (straight: 'play' | 'listen') => {
       play.disabled = listen.disabled = true;
@@ -321,8 +364,12 @@ export class SongBook {
       } catch (e) {
         draw();
         note.textContent = PROBLEM[e instanceof ImportError ? e.problem : 'failed'];
+        (straight === 'play' ? play : listen).focus();
         return;
       }
+      if (elsewhere()) return;
+      // Until the first card is up, no bar may be opened any more.
+      body.inert = true;
       const lesson: Lesson = {
         id: keyOf(song),
         name: song.title,
@@ -330,7 +377,7 @@ export class SongBook {
         steps: [{ kind: 'play', title: song.title, text: [], mode: choice.mode, bpm: song.bpm, chart: '', make }],
       };
       await new LessonRunner(this.ui, stage, this.audio, lesson, '♪', { straight, speed: choice.mode === 'beat' ? choice.speed : 1, exit: 'Back to the song' }).run();
-      this.open(song);
+      this.open(song, straight === 'play' ? 'Play' : 'Listen');
     };
     const recordingReady = async () => {
       const a = arrange(song, choice.part, levelOf(), choice.section ?? undefined);
@@ -355,7 +402,7 @@ export class SongBook {
     this.ui.replaceChildren(
       h(
         'section',
-        { class: 'sign card song' },
+        { class: 'sign card song', tabindex: '-1', 'aria-label': 'Your song' },
         h('header', {}, h('span', { class: 'marker' }, '♪'), h('span', { class: 'lesson-name' }, 'Your song'), h('button', { class: 'link', type: 'button', on: { click: this.leave } }, 'All songs')),
         title,
         body,
@@ -363,10 +410,9 @@ export class SongBook {
       ),
     );
     stage.guitar.show(null, saved.settings.lefty);
-    stage.highway.show(innerWidth > 1000);
-    stage.onFrame = () => -1;
-    stage.setShot({ kind: 'play' }, innerWidth > 1000 ? 620 : 0, true);
     draw();
+    if (on) [...this.ui.querySelectorAll('button')].find((b) => b.textContent === on)!.focus();
+    else this.ui.querySelector<HTMLElement>('.song')!.focus({ preventScroll: true });
   }
 
   private editBar(song: Song, bar: Bar, index: number, capo: number, update: (song: Song) => void) {
@@ -385,7 +431,7 @@ export class SongBook {
     const allLabel = h('span');
     const press = (label: string, on: boolean, click: () => void) => h('button', { type: 'button', 'aria-pressed': String(on), on: { click: () => {
       click();
-      draw();
+      keepFocus(dialog, draw);
     } } }, label);
     const draw = () => {
       places.replaceChildren(...spans.map(([label], i) => press(label, i === where, () => (where = i))));
@@ -395,10 +441,11 @@ export class SongBook {
     };
     const apply = (name: string) => {
       const [, offset, count] = spans[where]!;
-      update(changeChord(song, bar.from + offset, count, name && shiftChord(name, capo), all.checked));
+      // First, so that the keyboard is back on the bar when that is drawn anew.
       dialog.close();
+      update(changeChord(song, bar.from + offset, count, name && shiftChord(name, capo), all.checked));
     };
-    const dialog = h(
+    const dialog: HTMLDialogElement = h(
       'dialog',
       { class: 'sign settings', 'aria-label': `Chord in bar ${index + 1}` },
       h('h2', {}, `Bar ${index + 1}`),

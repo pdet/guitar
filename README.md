@@ -20,8 +20,11 @@ at several speeds, and you can listen to them first.
 
 **Skip to whatever you like.** Nothing is locked. Open any lesson or exercise, in any order.
 
-**Strum real patterns.** Arrows show when to strum down, when to strum up, and when to let your hand
-swing past the strings.
+**Strum real patterns.** The strings run from left to right, and arrows across them show when to strum
+down, when to strum up, and which strings to hit. The pick swings along, also past the strings on the
+beats where you leave them out. Below you see how to hold the chord and which one comes next.
+
+![Strumming four chords: arrows across the strings show down and up strums, with chord pictures below](docs/strumming.jpg)
 
 **Play your own songs.** Add an MP3 and the game works out the chords, the tune, the tempo and the
 strumming pattern. Play along with the recording, slow it down, practice one part at a time, change the

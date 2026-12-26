@@ -269,7 +269,7 @@ export class AudioEngine {
         src.start(at);
       },
       click: (at: number, accent: boolean) => this.click(clicks, at, accent),
-      band: (chords: ChordSpan[], start: number, secondsPerBeat: number, meter = 4) => this.band(music, chords, start, secondsPerBeat, meter),
+      band: (chords: ChordSpan[], start: number, secondsPerBeat: number, meter = 4, shuffle = false) => this.band(music, chords, start, secondsPerBeat, meter, shuffle),
       stop: () => {
         for (const g of [guitar, music, clicks, tape]) {
           g.gain.setTargetAtTime(0, this.now, 0.03);
@@ -302,11 +302,11 @@ export class AudioEngine {
     src.start(at);
   }
 
-  private band(to: AudioNode, chords: ChordSpan[], start: number, secondsPerBeat: number, meter: number) {
-    const key = `${meter}|${secondsPerBeat}|${chords.map((c) => `${c.chord}:${c.beats}`).join(' ')}`;
+  private band(to: AudioNode, chords: ChordSpan[], start: number, secondsPerBeat: number, meter: number, shuffle: boolean) {
+    const key = `${meter}|${shuffle}|${secondsPerBeat}|${chords.map((c) => `${c.chord}:${c.beats}`).join(' ')}`;
     let buffer = this.bands.get(key);
     if (!buffer) {
-      buffer = this.buffer(renderBand(chords, secondsPerBeat, this.ctx.sampleRate, meter));
+      buffer = this.buffer(renderBand(chords, secondsPerBeat, this.ctx.sampleRate, meter, shuffle));
       // Keep a few: a full song is several megabytes.
       if (this.bands.size >= 3) this.bands.delete(this.bands.keys().next().value!);
       this.bands.set(key, buffer);

@@ -4,7 +4,9 @@ import { MODULES } from '../course/modules';
 import { isDone, nextLesson, nextModule, resetProgress, save, saved } from '../progress';
 import type { Stage } from '../scene/stage';
 import { button, flames, h } from './dom';
+import { keepFocus } from './focus';
 import { LessonRunner } from './lesson';
+import { besideCard, cardShift, clearPreview, windowTurned } from './preview';
 import { SongBook } from './songs';
 
 export class App {
@@ -17,10 +19,15 @@ export class App {
   constructor(
     private readonly ui: HTMLElement,
     private readonly stage: Stage,
-  ) {}
+  ) {
+    addEventListener('resize', windowTurned);
+  }
 
   title() {
-    this.stage.setShot({ kind: 'title' }, innerWidth > 860 ? innerWidth * 0.46 : 0, true);
+    besideCard(() => {
+      const shift = cardShift(innerWidth * 0.46);
+      this.stage.setShot({ kind: 'title' }, shift, !shift);
+    });
     this.stage.world.heat = 0.75;
     const started = Object.keys(saved.stars).length > 0;
     this.ui.replaceChildren(
@@ -50,6 +57,8 @@ export class App {
     if (!this.songs) this.enter();
     this.songs!.add(files);
     if (playing) return;
+    // A song title still being typed is saved now, not while its page is being taken down.
+    (document.activeElement as HTMLElement | null)?.blur();
     this.tab = 'songs';
     this.trail();
   }
@@ -58,7 +67,7 @@ export class App {
     const { stage, ui, tab } = this;
     const module = MODULES[tab === 'songs' ? 0 : tab]!;
     const { lessons } = module;
-    stage.highway.show(false);
+    clearPreview(stage);
     stage.guitar.show(null, saved.settings.lefty);
     stage.highway.setLefty(saved.settings.lefty);
     stage.onFrame = () => 0;
@@ -68,7 +77,7 @@ export class App {
     const go = (to: number | 'songs') => {
       this.tab = to;
       if (to !== 'songs') this.selected = nextLesson(to);
-      this.trail();
+      keepFocus(ui, () => this.trail());
     };
     const tabs = h(
       'nav',
@@ -76,11 +85,12 @@ export class App {
       ...MODULES.map((m, i) => h('button', { type: 'button', title: m.name, 'aria-label': `Module ${i + 1}: ${m.name}`, 'aria-current': tab === i ? 'true' : null, class: m.lessons.every((l) => isDone(l.id)) ? 'done' : '', on: { click: () => go(i) } }, String(i + 1))),
       h('button', { type: 'button', class: 'own', 'aria-label': 'Your songs', 'aria-current': tab === 'songs' ? 'true' : null, on: { click: () => go('songs') } }, 'Songs'),
     );
-    const head = (small: string, title: string) => h('header', {}, h('div', {}, h('small', {}, small), h('h2', {}, title)), h('button', { class: 'link', type: 'button', on: { click: () => this.settings() } }, 'Settings'));
+    const head = (small: string, title: string) => h('header', {}, h('div', {}, h('small', {}, small), h('h2', { tabindex: '-1' }, title)), h('button', { class: 'link', type: 'button', on: { click: () => this.settings() } }, 'Settings'));
     if (tab === 'songs') {
       stage.world.setLanterns(lessons.map((l) => isDone(l.id)), 0);
-      stage.setShot({ kind: 'title' }, innerWidth > 860 ? 440 : 0);
+      besideCard(() => stage.setShot({ kind: 'title' }, cardShift(440)));
       ui.replaceChildren(h('section', { class: 'sign map' }, tabs, head('Play along with', 'Your songs'), ...this.songs!.shelf()));
+      ui.querySelector('h2')!.focus();
       return;
     }
 
@@ -109,11 +119,13 @@ export class App {
         row.setAttribute('aria-expanded', String(k === i));
         exercises.hidden = k !== i;
       });
-      rows[i]!.exercises.scrollIntoView({ block: 'nearest' });
       about.textContent = lessons[i]!.summary;
       start.textContent = isDone(lessons[i]!.id) ? 'Play it again' : 'Start lesson';
+      // Where the list is too low for both, the lesson itself matters more than its last exercises.
+      rows[i]!.exercises.scrollIntoView({ block: 'nearest' });
+      rows[i]!.row.scrollIntoView({ block: 'nearest' });
       stage.world.setLanterns(lessons.map((l) => isDone(l.id)), i);
-      stage.setShot({ kind: 'trail', index: i }, innerWidth > 860 ? 440 : 0);
+      besideCard(() => stage.setShot({ kind: 'trail', index: i }, cardShift(440)));
     };
     ui.replaceChildren(
       h(
@@ -126,6 +138,7 @@ export class App {
       ),
     );
     select(this.selected);
+    rows[this.selected]!.row.focus({ preventScroll: true });
   }
 
   private async lesson(index: number, step = 0) {
@@ -152,9 +165,9 @@ export class App {
     if (last) {
       stage.world.heat = 1;
       stage.world.aurora = 1;
-      stage.setShot({ kind: 'title' });
+      besideCard(() => stage.setShot({ kind: 'title' }));
     } else {
-      stage.setShot({ kind: 'trail', index }, innerWidth > 860 ? 440 : 0);
+      besideCard(() => stage.setShot({ kind: 'trail', index }, cardShift(440)));
     }
     const onward = () => {
       if (last && more) {
@@ -168,11 +181,12 @@ export class App {
         'section',
         { class: last ? 'sign finale' : 'sign card done-card' },
         h('div', { class: 'big-flames' }, flames(stars, 64)),
-        h('h2', {}, last ? finale.title : first ? `Lantern ${index + 1} is lit` : lesson.name),
+        h('h2', { tabindex: '-1' }, last ? finale.title : first ? `Lantern ${index + 1} is lit` : lesson.name),
         h('p', {}, last ? finale.text : `You finished “${lesson.name}”. Next: ${lessons[index + 1]!.name}.`),
         h('div', { class: 'actions' }, button('Play it again', () => void this.lesson(index)), button(last ? (more ? `On to “${more.name}”` : 'Back to the trail') : 'Walk on', onward, 'primary')),
       ),
     );
+    this.ui.querySelector('h2')!.focus();
   }
 
   private settings() {
@@ -227,13 +241,13 @@ export class App {
       h('label', { class: 'field' }, h('span', {}, 'Microphone', h('small', {}, 'Names appear once the microphone has been turned on.')), mics),
       slider('Band and song volume', 'music'),
       slider('Click volume', 'click'),
-      toggle('Left-handed', 'Mirrors the neck, the guitar and the note lanes.', 'lefty'),
+      toggle('Left-handed', 'Mirrors the guitar, the neck and the chord pictures.', 'lefty'),
       h('div', { class: 'field' }, h('span', {}, 'Speakers', h('small', {}, 'I filter my own sound out of your microphone. Check again if you moved.')), recheck),
       h('div', { class: 'actions' }, reset, button('Done', () => dialog.close(), 'primary')),
     );
     dialog.addEventListener('close', () => {
       dialog.remove();
-      this.trail();
+      keepFocus(this.ui, () => this.trail());
     });
     document.body.append(dialog);
     dialog.showModal();

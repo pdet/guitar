@@ -22,6 +22,8 @@ export interface ChartNote {
   tones?: number[];
   /** Strum from the thin strings upward. */
   up?: boolean;
+  /** A strum between bass notes: only over the thin strings, so that the bass rings on. */
+  light?: boolean;
   /** Two or three strings plucked together: every pitch that must sound. */
   together?: number[];
   technique?: Technique;
@@ -109,7 +111,7 @@ export function parseChart(source: string, { meter = 4, position = 1 }: ChartOpt
       const beats = LENGTHS[suffix]!;
       const id = notes.length;
       const strum = /^\[(.+)\](\^?)$/.exec(what);
-      if (strum) notes.push(chordNote(id, beat, beats, strum[1]!, { up: strum[2] === '^' }));
+      if (strum) notes.push({ ...chordNote(id, beat, beats, strum[1]!, { up: strum[2] === '^' }), ...(hold ? { light: true } : {}) });
       else if (what !== 'r') {
         const parts = what.split('+').map(press).sort((a, b) => b.string - a.string);
         const { technique, ...first } = parts[0]!;

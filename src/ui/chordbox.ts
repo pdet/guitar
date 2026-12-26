@@ -1,4 +1,4 @@
-import { chordShape } from '../course/shapes';
+import { chordShape, type Press } from '../course/shapes';
 import { STRING_COLOR, type StringNo } from '../music';
 import { saved } from '../progress';
 import { h, s } from './dom';
@@ -9,10 +9,11 @@ const LEFT = 22;
 const TOP = 26;
 const ROWS = 4;
 
+/** The picture for a chord name such as "G" or "F:barre". */
+export const chordBox = (name: string) => chordPicture(name.split(':')[0]!, chordShape(name));
+
 /** The classic chord picture: the neck standing upright, thick strings on the left. */
-export function chordBox(name: string): HTMLElement {
-  const shape = chordShape(name);
-  const title = name.split(':')[0]!;
+export function chordPicture(title: string, shape: readonly Press[]): HTMLElement {
   const frets = shape.map((p) => p.fret).filter((f) => f > 0);
   const base = Math.max(...frets) <= ROWS ? 0 : Math.min(...frets) - 1;
   const x = (n: StringNo) => LEFT + (saved.settings.lefty ? n - 1 : 6 - n) * GAP;

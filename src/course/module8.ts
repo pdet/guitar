@@ -143,8 +143,8 @@ export const MODULE_8: Lesson[] = [
     name: 'Romance: the first page',
     summary: 'The most famous guitar piece whose composer nobody knows.',
     steps: [
-      tell('Three layers', ['A Spanish piece from the nineteenth century. The ring finger sings the tune on string 1, middle and index finger rock underneath, and the thumb plays one bass note per bar.', 'Practice the right hand on open strings until it runs like water.'], { focus: 'strings' }),
-      learn('The right hand alone', 'Only open strings. Bring out the first note of each three.', times(2, rock('6/0', '1/0 1/0 1/0')), { meter: 3, bpm: 60 }),
+      tell('Three layers', ['A Spanish piece from the nineteenth century. The ring finger sings the tune on string 1, middle and index finger rock underneath, and the thumb plays one bass note per bar.', 'Practice the picking hand on open strings until it runs like water.'], { focus: 'strings' }),
+      learn('The picking hand alone', 'Only open strings. Bring out the first note of each three.', times(2, rock('6/0', '1/0 1/0 1/0')), { meter: 3, bpm: 60 }),
       learn('Bars one to four', 'The tune walks down from fret 7 and climbs back up.', ROMANCE_1, { meter: 3, bpm: 60 }),
       learn('Bars five to eight', 'All the way to fret 12, then a small barre at fret 5.', ROMANCE_2, { meter: 3, bpm: 60 }),
       time('The first page', 'Sing the tune in your head.', `${ROMANCE_1} | ${ROMANCE_2}`, 60, { meter: 3 }),

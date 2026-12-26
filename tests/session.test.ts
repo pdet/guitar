@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MAX_MIDI, MIN_MIDI, type Pluck } from '../src/audio/detector';
+import { MAX_MIDI, MIN_MIDI, type Pluck, type Strum } from '../src/audio/detector';
 import { parseChart, parseChords } from '../src/course/chart';
 import { MODULE_1 } from '../src/course/module1';
 import { Session } from '../src/game/session';
@@ -10,6 +10,10 @@ const pluck = (midi: number, time = 0, final = true): Pluck => {
   const at = (v: number, rest: number) => Array.from({ length: bins }, (_, i) => (i === midi - MIN_MIDI ? v : rest));
   return { type: 'pluck', id: ++id, time, stage: 2, final, pitch: midi, clarity: 0.98, level: -20, ownLevel: -120, gained: at(1, 0.05), rise: at(20, 1), present: at(1, 0.05), tones: at(1, 0.05), grown: at(20, 1), fresh: 1, lasting: 10 };
 };
+/** The notes of the chords, counted from C. */
+const G = [7, 11, 2];
+const D = [2, 6, 9];
+const strum = (tones: number[]): Strum => ({ type: 'strum', id: ++id, time: 0, final: true, level: -20, ownLevel: -120, colours: Array.from({ length: 12 }, (_, i) => (tones.includes(i) ? 1 : 0.05)) });
 const events = () => ({ hit: vi.fn(), miss: vi.fn(), wrong: vi.fn(), finish: vi.fn() });
 
 describe('course', () => {
@@ -97,6 +101,62 @@ describe('beat mode', () => {
     const s = new Session(long, 'beat', 60, e);
     long.notes.forEach((n, i) => s.pluck(pluck(n.midi, n.beat), n.beat + [-0.2, 0.05, 0.25, -0.1][i % 4]!));
     expect(e.aligned).not.toHaveBeenCalled();
+  });
+
+  it('tells a note played too early or too late from one that was never played', () => {
+    const e = events();
+    const s = new Session(parseChart('E4 F4 G4 F4 | E4 F4 G4 F4'), 'beat', 60, e);
+    const play = (midi: number, at: number) => {
+      s.seek(at, 0);
+      s.pluck(pluck(midi), at);
+    };
+    // F a little late, G not at all, the second F early, the second E so late that it was given up already.
+    play(64, 0);
+    play(65, 1.4);
+    play(65, 2.6);
+    play(64, 4.6);
+    s.seek(5.2, 0);
+    expect(e.miss.mock.calls.map(([n, off]) => [n.id, off && Number(off.toFixed(1))])).toEqual([[1, 0.4], [2, undefined], [3, -0.4], [4, undefined], [4, 0.6]]);
+  });
+
+  it('tells an early or late strum, too', () => {
+    const e = events();
+    const s = new Session(parseChart('[G] [D] [G] [D]'), 'beat', 60, e);
+    // G late, D early, the second G so late that it was given up already.
+    for (const [chord, at] of [[G, 0.4], [D, 0.6], [G, 2.6]] as const) {
+      s.seek(at, 0);
+      s.strum(strum(chord), at);
+    }
+    expect(e.miss.mock.calls.map(([n, off]) => [n.id, off && Number(off.toFixed(1))])).toEqual([[0, 0.4], [1, -0.4], [2, undefined], [2, 0.6]]);
+  });
+
+  it('says nothing about time after what does not show it', () => {
+    const e = events();
+    const s = new Session(parseChart('[G] E3 [D] [G]'), 'beat', 75, e);
+    // One string of a strum is not the E to come, and a half heard strum may still turn into another chord.
+    s.pluck(pluck(52), 0.3);
+    s.strum({ ...strum(G), final: false }, 0.4);
+    // G instead of D is a wrong chord, not an early G.
+    s.seek(1.6, 0);
+    s.strum(strum(G), 1.6);
+    // The last one was in time, only the report comes late.
+    s.seek(3, 0);
+    s.strum(strum(G), 2.45);
+    expect(e.miss.mock.calls.map(([n, off]) => [n.id, off])).toEqual([[0, undefined], [1, undefined], [3, undefined]]);
+    expect(e.wrong.mock.calls.map(([n, heard]) => [n.id, heard])).toEqual([[2, 'G']]);
+  });
+
+  it('does not take a stroke that counted, or its echo, for one that was left out', () => {
+    const e = events();
+    const s = new Session(parseChart('[G]_ [G]_ [G]_ [G]_ [G]- | [D]='), 'beat', 80, e);
+    for (const at of [0, 0.375, 1.125]) {
+      s.seek(at + 0.2, 0);
+      s.strum(strum(G), at);
+      s.strum(strum(G), at + 0.1);
+    }
+    s.seek(1.5, 0);
+    expect(e.hit).toHaveBeenCalledTimes(3);
+    expect(e.miss.mock.calls).toEqual([[expect.objectContaining({ id: 2 }), undefined]]);
   });
 
   it('counts one pluck for one note only', () => {

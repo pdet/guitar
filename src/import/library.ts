@@ -1,6 +1,6 @@
 import type { FromImporter, ToImporter } from './import.worker';
 import { MODEL_RATE } from './rates';
-import type { Song } from './song';
+import { upToDate, type Song } from './song';
 
 /**
  * The player's own songs. Everything stays in this browser: files are read, analysed and stored
@@ -41,7 +41,7 @@ async function inStores<T>(mode: IDBTransactionMode, work: (songs: IDBObjectStor
   });
 }
 
-export const listSongs = async () => ((await inStores('readonly', (songs) => songs.getAll())) as Song[]).sort((a, b) => b.added - a.added);
+export const listSongs = async () => ((await inStores('readonly', (songs) => songs.getAll())) as Song[]).map(upToDate).sort((a, b) => b.added - a.added);
 export const saveSong = (song: Song) => inStores('readwrite', (songs) => songs.put(song));
 export const loadFile = (id: string) => inStores('readonly', (_, files) => files.get(id)) as Promise<Blob | undefined>;
 export const deleteSong = (id: string) =>

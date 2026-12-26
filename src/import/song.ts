@@ -2,7 +2,7 @@ import type { Harmony } from './chords';
 import type { LyricLine } from './lyrics';
 import type { TuneNote } from './melody';
 import type { Rhythm } from './rhythm';
-import { PRESETS, stroke, type Strumming } from './strumming';
+import { PRESETS, stroke, unhurried, type Strumming } from './strumming';
 
 /** A recording the player brought along, and everything worked out from it. */
 export interface Song {
@@ -33,7 +33,14 @@ export interface Song {
 }
 
 /** Goes up when the analysis hears songs better than before, so that older ones can be heard again. */
-export const ANALYSIS = 2;
+export const ANALYSIS = 3;
+
+/** Version 2 heard just as well, it only wrote slow patterns for a hand twice as fast. Rewriting them keeps what the player corrected. */
+export function upToDate(song: Song): Song {
+  if (song.version !== 2) return song;
+  const bar = song.heardStrum;
+  return { ...song, version: 3, ...(bar?.length === 4 * song.meter ? { heardStrum: unhurried(bar) } : {}) };
+}
 
 export const strumOf = (song: Song): Strumming => song.strum ?? song.heardStrum ?? PRESETS[song.meter][0]!.bar;
 

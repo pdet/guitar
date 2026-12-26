@@ -19,6 +19,8 @@ const OPEN_SHAPES: Record<string, [frets: string, fingers: string]> = {
   Am: ['x02210', 'x02310'],
   Dm: ['xx0231', 'xx0231'],
   Em: ['022000', '023000'],
+  /** From G, where the index finger already lies on string 5. */
+  'Em:index': ['022000', '012000'],
   A7: ['x02020', 'x02030'],
   B7: ['x21202', 'x21304'],
   C7: ['x32310', 'x32410'],
@@ -74,11 +76,11 @@ function read(frets: string, fingers: string, up = 0): Press[] {
 
 /**
  * Fingering for a chord name. "F" is the small, beginner-friendly F; "F:barre" the full one.
- * "A:5" asks for the shape nearest to fret 5.
+ * "A:5" asks for the shape nearest to fret 5, "Em:index" for other fingers.
  */
 export function chordShape(name: string): Press[] {
   const [chord, wish] = name.split(':') as [string, string?];
-  if (!wish && OPEN_SHAPES[chord]) return read(...OPEN_SHAPES[chord]);
+  if (OPEN_SHAPES[name]) return read(...OPEN_SHAPES[name]);
   const m = /^([A-G])([#b]?)(.*)$/.exec(chord);
   const shapes = m && MOVABLE[m[3]!];
   if (!shapes) throw new Error(`No shape for ${name}`);

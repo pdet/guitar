@@ -1,5 +1,5 @@
 import type { Lesson } from './module1';
-import { hand, learn, strum, tell, time, times } from './steps';
+import { GENTLE, hand, learn, strum, tell, time, times } from './steps';
 
 const FOUR = 'x x x x';
 const HALVES = 'x- x-';
@@ -20,7 +20,7 @@ export const MODULE_6: Lesson[] = [
     summary: 'Three strings, two notes, a lot of attitude.',
     steps: [
       tell('Neither happy nor sad', ['A power chord leaves out the note that makes a chord major or minor. That is why it fits almost anywhere.', 'Strum only the strings in the picture. Let the index finger touch the thinner strings lightly, so they stay quiet.'], hand('E5'), ['E5', 'A5', 'D5']),
-      learn('Three open power chords', 'One shape, moved across the strings.', strum(HALVES, 'E5 A5 D5 A5'), { boxes: ['E5', 'A5', 'D5'] }),
+      learn('Three open power chords', 'The arrows are short now: three strings each. For D5 the ring finger sits one fret higher.', strum(HALVES, 'E5 A5 D5 A5'), { boxes: ['E5', 'A5', 'D5'] }),
       time('Drive', 'All downstrokes, short and firm. Rest the edge of your hand near the bridge for a darker sound.', strum(EIGHTHS, 'E5 E5 A5 E5 D5 A5 E5 E5'), 84, { chords: 'E5 E5 A5 E5 D5 A5 E5 E5' }),
     ],
   },
@@ -41,8 +41,8 @@ export const MODULE_6: Lesson[] = [
     steps: [
       tell('It is not about strength', ['A barre is one finger lying across all strings. Roll it slightly onto its bony edge, keep it close to the wire, and let the weight of your arm pull it in. The thumb does not have to squeeze.', 'Strings are softer in the middle of the neck, so start at fret 5. If your hand burns, stop and shake it out. A few minutes a day is plenty.'], hand('Am:5'), ['Am:5']),
       learn('Listen to each string', 'This is Am again, in a new place. Roll the finger until every string speaks.', '{Am:5} s6 s5 s4 s3 | s2 s1 s2 s3 | s4 s5 s6 s6', { boxes: ['Am:5'] }),
-      learn('Press and release', 'Press only for the strum. Relax during the rest.', times(2, '[Am:5] r [Am:5] r'), { boxes: ['Am:5'] }),
-      time('Walk it down', 'The same shape at frets 5, 3 and 2: Am, Gm and F♯m.', strum('x- x r', 'Am:5 Gm:3 F#m Gm:3 Am:5 Gm:3 F#m F#m'), 72, { chords: 'Am Gm F#m Gm Am Gm F#m F#m' }),
+      learn('Press and release', 'Strum on one and three. Relax the hand on two and four, so that the chord stops. The barre only has to hold while you strum.', times(2, '[Am:5] r [Am:5] r'), { boxes: ['Am:5'] }),
+      time('Walk it down', 'The same shape at frets 5, 3 and 2: Am, Gm and F♯m. Strum on one and three, then let go on four and travel.', strum('x- x r', 'Am:5 Gm:3 F#m Gm:3 Am:5 Gm:3 F#m F#m'), 72, { chords: 'Am Gm F#m Gm Am Gm F#m F#m' }),
     ],
   },
   {
@@ -63,9 +63,9 @@ export const MODULE_6: Lesson[] = [
     steps: [
       tell('Am with a moving nut', ['Slide the shape of Am up by two frets, put the barre behind it, and it becomes Bm. At fret 4 it is C♯m.', 'The barre covers five strings. The tip of the finger mutes string 6.'], hand('Bm'), ['Bm', 'F#m', 'C#m']),
       learn('Meet Bm', 'Strum from string 5.', '{Bm} s5 s4 s3 s2 | s1 s2 s3 s4 | {} [Bm]- [Bm]-', { boxes: ['Bm'] }),
-      learn('Bm and F♯m', 'Both live at fret 2. The barre stays, the other fingers move over by one string.', strum(HALVES, 'Bm F#m Bm F#m A F#m'), { boxes: ['Bm', 'F#m', 'A'] }),
+      learn('Bm and F♯m', 'Both live at fret 2, so the barre stays. Ring finger and pinky move over by one string, and the middle finger lifts for F♯m.', strum(HALVES, 'Bm F#m Bm F#m A F#m'), { boxes: ['Bm', 'F#m', 'A'] }),
       time('D, Bm, G, A', 'A classic from the fifties.', strum(FOUR, 'D Bm G A D Bm G A'), 76, { chords: 'D Bm G A D Bm G A' }),
-      time('A, C♯m, F♯m, E', 'Three barres and a break.', strum(FOUR, 'A C#m F#m E A C#m F#m E'), 72, { chords: 'A C#m F#m E A C#m F#m E' }),
+      time('A, C♯m, F♯m, E', 'Two barre chords between two open ones.', strum(FOUR, 'A C#m F#m E A C#m F#m E'), 72, { chords: 'A C#m F#m E A C#m F#m E' }),
     ],
   },
   {
@@ -96,7 +96,7 @@ export const MODULE_6: Lesson[] = [
     steps: [
       learn('Learn the circle', 'Johann Pachelbel wrote these for three violins. Two of the eight are barre chords.', strum(HALVES, CANON), { boxes: ['D', 'A', 'Bm', 'F#m', 'G'] }),
       time('Once around', 'Straight strums, clean changes.', strum(FOUR, CANON), 76, { chords: CANON }),
-      time('Canon by the campfire', 'And now with some swing in the arm.', times(2, strum(CAMPFIRE, CANON)), 84, { chords: times(2, CANON).replaceAll(' | ', ' ') }),
+      time('Canon by the campfire', 'The campfire pattern, twice around the circle.', times(2, strum(CAMPFIRE, CANON)), 84, { chords: times(2, CANON).replaceAll(' | ', ' ') }),
     ],
   },
   {
@@ -105,7 +105,7 @@ export const MODULE_6: Lesson[] = [
     summary: 'The twelve bars again, in shapes you can move to any key.',
     steps: [
       learn('Two shapes, three chords', 'A7 from string 6 at fret 5. D7 and E7 from string 5, at frets 5 and 7.', strum(HALVES, 'A7:5 D7:5 A7:5 E7:7 D7:5 A7:5'), { boxes: ['A7:5', 'D7:5', 'E7:7'] }),
-      time('The map in A', 'Relax the hand after each strum and the chord stops by itself. Now you control the length.', strum('x r x r', BLUES), 92, { chords: BLUES_BAND }),
+      time('The map in A', 'Strum on one and three. Relax the hand on two and four, and the chord stops by itself. Now you control the length.', strum('x r x r', BLUES), 92, { chords: BLUES_BAND }),
       time('Barre blues', 'The shuffle from module 3, all barre. This is a workout.', strum(SHUFFLE, BLUES), 80, { chords: BLUES_BAND }),
     ],
   },
@@ -115,9 +115,10 @@ export const MODULE_6: Lesson[] = [
     summary: 'The song the whole world sings at midnight.',
     steps: [
       learn('The road map', 'Two chords in bar seven. The tune starts one beat before your first strum.', times(2, syne(HALVES, '[Bm]- [E]-')), { boxes: ['A', 'E', 'F#m', 'D', 'Bm'] }),
-      time('Four in a bar', '“Should old acquaintance be forgot.” Sing it, or hum along.', times(2, syne(FOUR, '[Bm] [Bm] [E] [E]')), 88, { chords: `${SYNE_BAND} ${SYNE_BAND}` }),
+      time('Four in a bar', '“Should old acquaintance be forgot.” Sing it, or hum along. In bar seven Bm and E get two strums each.', times(2, syne(FOUR, '[Bm] [Bm] [E] [E]')), 88, { chords: `${SYNE_BAND} ${SYNE_BAND}`, speeds: GENTLE }),
       time('Auld Lang Syne', 'Down, down-up through both halves. Let the last chord ring.', `${syne('x x_ x^_ x x_ x^_', '[Bm] [Bm]_ [Bm]^_ [E] [E]_ [E]^_')} | ${strum('x x_ x^_ x x_ x^_', 'A E F#m D A E')} | [Bm] [Bm] [E] [E] | [A]=`, 92, {
         chords: `${SYNE_BAND} ${SYNE_BAND}`,
+        speeds: GENTLE,
       }),
     ],
   },

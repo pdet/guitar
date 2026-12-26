@@ -10,6 +10,8 @@ import type { Stage } from '../scene/stage';
 import { chordBox } from './chordbox';
 import { button, flames, h, s } from './dom';
 import { play, type Piece } from './play';
+import { besideCard, cardShift, clearPreview, showPreview } from './preview';
+import { isStrummed } from './strumlane';
 
 /** What to do after a step. A number jumps straight to that step. */
 type Go = 'next' | 'skip' | 'back' | 'exit' | number;
@@ -18,7 +20,8 @@ export type LessonOutcome = number | 'left' | 'skipped';
 type StepOf<K extends Step['kind']> = Extract<Step, { kind: K }>;
 
 const CARD_WIDTH = 500;
-const cardShift = () => (innerWidth > 860 ? CARD_WIDTH : 0);
+/** Milliseconds. When the microphone takes longer, the browser is asking the player, who needs a card with a way out meanwhile. */
+const QUIET_WAIT = 1000;
 
 const MIC_HELP = {
   denied: 'The browser blocked the microphone. Click the icon next to the address, allow the microphone for this page, then try again.',
@@ -29,7 +32,7 @@ const MIC_HELP = {
 
 const boxes = (names?: string[]) => (names ? h('div', { class: 'boxes' }, ...names.map(chordBox)) : null);
 
-/** What a play step puts on the highway. */
+/** What a play step asks to play. */
 export function pieceOf(step: StepOf<'play'>): Piece {
   const { title, mode, bpm, meter = 4, position = 1, capo = 0 } = step;
   const chart = step.notes ? step.notes() : parseChart(step.chart, { meter, position });
@@ -40,8 +43,11 @@ export function pieceOf(step: StepOf<'play'>): Piece {
       if (n.tones) n.tones = n.tones.map((t) => (t + capo) % 12);
     }
   }
-  return { title, mode, chart, bpm, meter, capo, ...(step.strum ? { strum: step.strum } : {}), ...(step.chords ? { band: parseChords(step.chords, meter).map((c) => ({ ...c, chord: shiftChord(c.chord, capo) })) } : {}) };
+  return { title, mode, chart, bpm, meter, capo, ...(step.chords ? { band: parseChords(step.chords, meter).map((c) => ({ ...c, chord: shiftChord(c.chord, capo) })) } : {}) };
 }
+
+/** The next gentler speed on offer. Below the last one there is still a little room. */
+export const slower = (speed: number, offered: number[] = []) => offered.filter((v) => v < speed).at(-1) ?? Math.max(0.5, Math.round((speed - 0.2) * 100) / 100);
 
 export interface RunOptions {
   /** The step to begin with. */
@@ -115,8 +121,15 @@ export class LessonRunner {
   private async getReady(): Promise<Go> {
     if (!this.audio.micReady) {
       // The browser usually remembers the permission, so try quietly first.
-      const ok = await this.audio.openMic().then(() => true, () => false);
-      if (!ok) return this.mic({ kind: 'mic', title: 'Turn on the microphone', text: ['I need to hear your guitar for this part.'] });
+      const page = this.ui.firstElementChild;
+      const asked = this.audio.openMic();
+      await Promise.race([asked.catch(() => undefined), new Promise((done) => setTimeout(done, QUIET_WAIT))]);
+      // The player went elsewhere while the browser was asking, so nobody waits for this lesson any more.
+      if (!page?.isConnected) return new Promise(() => undefined);
+      if (!this.audio.micReady) {
+        const go = await this.mic({ kind: 'mic', title: 'Turn on the microphone', text: ['I need to hear your guitar for this part.'] }, asked);
+        if (go !== 'next') return go;
+      }
     }
     if (this.audio.needsSoundCheck) {
       return new Promise((resolve) => {
@@ -146,17 +159,20 @@ export class LessonRunner {
       'section',
       { class: 'sign card' },
       h('header', {}, h('span', { class: 'marker' }, String(this.number)), h('span', { class: 'lesson-name' }, this.lesson.name), h('button', { class: 'link', type: 'button', on: { click: () => go('exit') } }, this.options.exit ?? 'All lessons')),
-      heading,
-      ...text.map((t) => h('p', {}, t)),
-      ...body,
+      h('div', { class: 'card-body' }, heading, ...text.map((t) => h('p', {}, t)), ...body),
       h('footer', {}, this.lesson.steps.length > 1 ? dots : null, h('div', { class: 'actions' }, ...actions)),
     );
-    // Before playing, the first notes wait on the neck beside the card.
-    if (preview) this.stage.highway.load(preview.chart.notes, { meter: preview.meter });
-    this.stage.highway.show(preview !== undefined && cardShift() > 0);
-    this.stage.onFrame = () => -1;
-    this.stage.setShot({ kind: 'play' }, cardShift(), true);
     this.ui.replaceChildren(card);
+    this.stage.onFrame = () => -1;
+    // Before playing, the first notes wait beside the card.
+    besideCard(() => {
+      // Where the card is too low for all of it, the dial matters most.
+      card.querySelector('.dial, .wheel')?.scrollIntoView();
+      const shift = cardShift(CARD_WIDTH);
+      if (preview && shift) return showPreview(this.ui, this.stage, preview.chart.notes, { meter: preview.meter ?? 4 }, shift);
+      clearPreview(this.stage);
+      this.stage.setShot({ kind: 'play' }, shift, !shift);
+    });
     heading.focus({ preventScroll: true });
     return card;
   }
@@ -192,8 +208,12 @@ export class LessonRunner {
       const place = (el: HTMLElement, at: Parameters<Stage['project']>[0]) => {
         const p = stage.project(at);
         el.style.transform = `translate(${p.x}px, ${p.y}px)`;
+        return p.x;
       };
-      stage.guitar.labelPoints().forEach((l, i) => place(tags[i]!, l.at));
+      stage.guitar.labelPoints().forEach((l, i) => {
+        const tag = tags[i]!;
+        tag.classList.toggle('left', place(tag, l.at) + tag.offsetWidth > innerWidth);
+      });
       stage.guitar.fingerPoints().forEach((f, i) => place(tips[i]!, f.at));
       stage.guitar.stringPoints().forEach((p, i) => place(names[i]!, p.at));
       return 0;
@@ -202,7 +222,8 @@ export class LessonRunner {
 
   // --- microphone check ---------------------------------------------------
 
-  private mic(step: StepOf<'mic'>): Promise<Go> {
+  /** `asked`: the browser is asking already, and the card is only there until it has its answer. */
+  private mic(step: StepOf<'mic'>, asked?: Promise<void>): Promise<Go> {
     return new Promise((resolve) => {
       const need = 4;
       const lamps = Array.from({ length: need }, () => h('i'));
@@ -220,7 +241,9 @@ export class LessonRunner {
         clearTimeout(quiet);
         this.stage.world.heat = 0.4 + heard * 0.15;
         status.textContent = heard < need ? `Heard you. ${need - heard} more.` : 'Loud and clear.';
-        if (heard >= need) next.disabled = false;
+        if (heard < need) return;
+        next.disabled = false;
+        next.focus();
       };
       const onFrame = (f: PitchFrame) => {
         level.style.width = `${Math.max(0, Math.min(100, (f.level + 75) * 1.7))}%`;
@@ -234,9 +257,11 @@ export class LessonRunner {
         resolve(go);
       };
       const listen = async () => {
+        if (closed) return;
         turnOn.hidden = true;
         next.hidden = false;
         panel.hidden = false;
+        panel.scrollIntoView();
         if (this.audio.needsSoundCheck) {
           status.textContent = 'One quiet moment. I am checking how much of my own sound you hear.';
           await this.audio.soundCheck().catch(() => undefined);
@@ -250,28 +275,28 @@ export class LessonRunner {
         this.audio.plucks.add(onPluck);
         this.audio.frames.add(onFrame);
       };
-      const turnOn = button(
-        'Turn on microphone',
-        async () => {
-          turnOn.disabled = true;
-          status.textContent = 'Your browser is asking for permission.';
-          try {
-            await this.audio.openMic();
-            await listen();
-          } catch (e) {
-            status.textContent = MIC_HELP[e instanceof MicError ? e.problem : 'busy'];
-            turnOn.textContent = 'Try again';
-          }
-          turnOn.disabled = false;
-        },
-        'primary',
-      );
+      const ask = async (answer: Promise<void>, then: () => unknown) => {
+        card.querySelector('h2')!.focus();
+        turnOn.disabled = true;
+        status.textContent = 'Your browser is asking for permission.';
+        try {
+          await answer;
+          await then();
+        } catch (e) {
+          status.textContent = MIC_HELP[e instanceof MicError ? e.problem : 'busy'];
+          turnOn.textContent = 'Try again';
+        }
+        turnOn.disabled = false;
+        if (!turnOn.hidden) turnOn.focus();
+      };
+      const turnOn = button('Turn on microphone', () => void ask(this.audio.openMic(), listen), 'primary');
       const next = button('Next', () => finish('next'), 'primary');
       next.hidden = true;
       next.disabled = true;
-      this.card(step.title, step.text, [panel, status], [...this.back(finish), button('Skip', () => finish('skip')), turnOn, next], finish);
+      const card = this.card(step.title, step.text, [panel, status], [...this.back(finish), button('Skip', () => finish('skip')), turnOn, next], finish);
       this.stage.guitar.show({ focus: 'whole' }, saved.settings.lefty);
-      if (this.audio.micReady) void listen();
+      if (asked) void ask(asked, () => finish('next'));
+      else if (this.audio.micReady) void listen();
     });
   }
 
@@ -357,6 +382,7 @@ export class LessonRunner {
             status.textContent = 'All six strings are in tune.';
             next.disabled = false;
             next.textContent = 'Next';
+            next.focus();
           }
           return;
         }
@@ -433,6 +459,7 @@ export class LessonRunner {
         clearTimeout(quiet);
         track.stop();
         next.disabled = false;
+        next.focus();
         skip.hidden = true;
         this.stage.world.heat = 0.9;
         status.textContent = message;
@@ -537,28 +564,30 @@ export class LessonRunner {
       const best = this.accuracies.get(this.index) ?? -1;
       this.accuracies.set(this.index, Math.max(best, outcome.accuracy));
       this.score = Math.max(this.score, outcome.score);
-      const after = await this.stepResult(step, outcome, speed);
+      const after = await this.stepResult(step, outcome, speed, isStrummed(piece.chart.notes));
       if (after === 'next' || after === 'exit' || typeof after === 'number') return after;
-      if (after === 'slower') speed = Math.max(0.5, Math.round((speed - 0.2) * 100) / 100);
+      if (after === 'slower') speed = slower(speed, step.speeds);
       auto = true;
     }
   }
 
-  private stepResult(step: StepOf<'play'>, r: SessionResult, speed: number): Promise<'next' | 'again' | 'slower' | 'exit' | number> {
+  private stepResult(step: StepOf<'play'>, r: SessionResult, speed: number, strummed: boolean): Promise<'next' | 'again' | 'slower' | 'exit' | number> {
     return new Promise((resolve) => {
       const timed = step.mode === 'beat';
       const heading = r.stars === 3 ? 'Beautifully done' : r.stars === 2 ? 'That works' : r.stars === 1 ? 'Getting there' : 'A tricky one';
       const lines: string[] = [];
       if (timed && r.stars < 2) lines.push('Slow it down until it feels easy. Speed comes back quickly once your fingers know the way.');
-      else if (!timed && r.stars < 2) lines.push('Watch the neck diagram for the next finger position, and play it once more.');
+      else if (!timed && r.stars < 2) lines.push(strummed ? 'Look ahead to the next chord picture, and play it once more.' : 'Watch the neck diagram for the next finger position, and play it once more.');
       if (r.tendency !== null && Math.abs(r.tendency) > 0.045) {
-        lines.push(r.tendency < 0 ? 'You tend to play a little early. Wait for the note to touch the line.' : 'You tend to play a little late. Move your finger while the previous note still rings.');
+        const early = `Wait for the ${strummed ? 'stroke' : 'note'} to touch the line.`;
+        const late = strummed ? 'Move to the next chord while the last strum still rings.' : 'Move your finger while the previous note still rings.';
+        lines.push(r.tendency < 0 ? `You tend to play a little early. ${early}` : `You tend to play a little late. ${late}`);
       }
       const facts = h(
         'dl',
         { class: 'facts' },
         ...[
-          [timed ? 'Notes hit' : 'Found', `${r.hits} of ${r.total}`],
+          [timed ? (strummed ? 'Strokes hit' : 'Notes hit') : 'Found', `${r.hits} of ${r.total}`],
           [timed ? 'In time' : 'First try', `${Math.round(r.accuracy * 100)}%`],
           ['Best streak', String(r.bestStreak)],
           ['Score', r.score.toLocaleString('en')],

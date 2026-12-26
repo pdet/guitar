@@ -28,7 +28,7 @@ export const MODULE_7: Lesson[] = [
     name: 'All the way up one string',
     summary: 'From the open string to fret 12.',
     steps: [
-      tell('Leave home', ['So far your hand lived at the first four frets. The same notes go on above them: after G at fret 3 comes A at fret 5, then B, C, D, and at fret 12 the open string again, one octave higher.', 'The dots on the neck sit at frets 3, 5, 7, 9 and 12. Steer by them.', 'The app hears the pitch, not the string. Where a note exists in two places, only you know if you took the one on the lane.'], { focus: 'frets', labels: ['frets'] }),
+      tell('Leave home', ['So far your hand lived at the first four frets. The same notes go on above them: after G at fret 3 comes A at fret 5, then B, C, D, and at fret 12 the open string again, one octave higher.', 'The dots on the neck sit at frets 3, 5, 7, 9 and 12. Steer by them.', 'The app hears the pitch, not the string. Where a note exists in two places, only you know if you took the one shown on the neck.'], { focus: 'frets', labels: ['frets'] }),
       learn('Climb string 1', 'Shift the whole hand, thumb included. Look at the target fret, not at your fingers.', '1/0 1/1(1) 1/3(3) 1/5(1) | 1/7(3) 1/8(4) 1/10(1) 1/12(3) | 1/12(3) 1/10(1) 1/8(4) 1/7(3) | 1/5(1) 1/3(3) 1/1(1) 1/0'),
       learn('An old friend, higher up', 'Ode to Joy on one single string.', ODE_HIGH),
       time('Ode to Joy at fret 7', 'Shift early, during the note before.', `${ODE_HIGH} | ${ODE_HIGH_END}`, 80, { chords: 'G D G G:2 D:2 G D G D:2 G:2' }),
@@ -60,7 +60,7 @@ export const MODULE_7: Lesson[] = [
     name: 'Hammer-ons',
     summary: 'One pluck, two notes.',
     steps: [
-      tell('Let the left hand speak', ['Pluck the first note. Then drop the next finger onto the string like a little hammer, without plucking again.', 'Speed matters more than force. Land right behind the wire.'], { focus: 'frets', fingers: [{ string: 3, fret: 5, finger: 1 }, { string: 3, fret: 7, finger: 3 }] }),
+      tell('Let the fretting hand speak', ['Pluck the first note. Then drop the next finger onto the string like a little hammer, without plucking again.', 'Speed matters more than force. Land right behind the wire.'], { focus: 'frets', fingers: [{ string: 3, fret: 5, finger: 1 }, { string: 3, fret: 7, finger: 3 }] }),
       learn('Drop the ring finger', 'Hold the index finger down the whole time.', '3/5 h3/7 3/5 h3/7 | 4/5 h4/7 4/5 h4/7 | 5/5 h5/7 5/5 h5/7', { position: 5 }),
       time('Hammer in time', 'The second note should be as loud as the first.', times(2, '3/5_ h3/7_ 2/5 3/5_ h3/7_ 2/5 | 4/5_ h4/7_ 3/5 4/5_ h4/7_ 3/5'), 76, { position: 5, chords: 'Am G Am G' }),
     ],
