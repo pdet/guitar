@@ -1,0 +1,366 @@
+import { pinchMatches, type PitchFrame, type Pluck, pluckHeard, pluckMatches, type Strum, strumHeard, strumMatches, turned } from '../audio/detector';
+import type { Chart, ChartNote } from '../course/chart';
+
+export type Grade = 'perfect' | 'good' | 'ok';
+
+export interface SessionNote extends ChartNote {
+  state: 'pending' | 'hit' | 'missed';
+  grade?: Grade;
+  /** Seconds early (negative) or late (positive). */
+  delta?: number;
+  wrongTries: number;
+}
+
+export interface SessionEvents {
+  hit(note: SessionNote): void;
+  miss(note: SessionNote): void;
+  /** A clearly different note was played instead of `note`. In beat mode the note is then missed. */
+  wrong(note: SessionNote, heard: number | string): void;
+  finish(): void;
+  /**
+   * Plucks keep arriving `seconds` off: the sound delay was wrong and is now corrected.
+   * Leave this out when the delay is known exactly, to keep the timing strict.
+   */
+  aligned?(seconds: number): void;
+}
+
+export interface SessionResult {
+  total: number;
+  hits: number;
+  /** 0..1. In wait mode, notes found first try; in beat mode, notes hit in time. */
+  accuracy: number;
+  score: number;
+  bestStreak: number;
+  stars: 0 | 1 | 2 | 3;
+  /** Median timing error in seconds, beat mode only. */
+  tendency: number | null;
+}
+
+const WINDOW: [Grade, number][] = [
+  ['perfect', 0.07],
+  ['good', 0.13],
+  ['ok', 0.2],
+];
+/** Beginners get a wide window, as long as it cannot reach into the next note. */
+const WIDEST = 0.32;
+const NARROWEST = 0.2;
+/** Consistent offsets above this are the sound path, not the player. */
+const ALIGN_FROM = 0.09;
+/** Extra time before calling a miss: the detector reports up to this long after a pluck. */
+const REPORT_DELAY = 0.17;
+const CHORD_REPORT_DELAY = 0.25;
+/** Wait mode: how far ahead of the line a note may already be played. */
+const EARLIEST_BEATS = 2.1;
+const POINTS: Record<Grade, number> = { perfect: 100, good: 75, ok: 50 };
+
+/** Played without plucking: these are recognised by the pitch changing, not by an attack. */
+const legato = (n: ChartNote) => n.technique !== undefined && n.technique !== 'harmonic';
+const fits = (p: Pluck, n: ChartNote) => (n.together ? pinchMatches(p, n.together) : pluckMatches(p, n.midi));
+
+export const starsFor = (accuracy: number): 0 | 1 | 2 | 3 =>
+  accuracy >= 0.9 ? 3 : accuracy >= 0.7 ? 2 : accuracy >= 0.4 ? 1 : 0;
+
+/** Tracks one run through a chart. Knows nothing about audio devices or graphics. */
+export class Session {
+  readonly notes: SessionNote[];
+  /** Chart position in beats. Negative during the count-in. */
+  beat: number;
+  score = 0;
+  streak = 0;
+  bestStreak = 0;
+  finished = false;
+
+  private readonly secondsPerBeat: number;
+  private readonly used = new Set<number>();
+  private readonly limits: number[];
+  /** Beat mode: other notes heard while a note was due. */
+  private readonly suspects = new Map<number, number | string>();
+  private readonly played: { p: Pluck; seconds: number }[] = [];
+  private held = { midi: -1, count: 0 };
+  private readonly frames: PitchFrame[] = [];
+  private shift = 0;
+  private rushTo = -Infinity;
+  private lastHit: { midi: number; pluckTime: number } | null = null;
+
+  constructor(
+    readonly chart: Chart,
+    readonly mode: 'wait' | 'beat',
+    readonly bpm: number,
+    private readonly events: SessionEvents,
+    /** Plays itself: used by "listen first". */
+    readonly auto = false,
+  ) {
+    this.notes = chart.notes.map((n) => ({ ...n, state: 'pending', wrongTries: 0 }));
+    this.secondsPerBeat = 60 / bpm;
+    this.beat = mode === 'wait' && !auto ? -2 : -4;
+    this.limits = this.notes.map((n, i) => {
+      const gaps = [this.notes[i - 1], this.notes[i + 1]].flatMap((o) => (o ? [Math.abs(o.beat - n.beat)] : []));
+      const room = 0.42 * Math.min(4, ...gaps) * this.secondsPerBeat;
+      return Math.max(NARROWEST, Math.min(WIDEST, room));
+    });
+  }
+
+  get multiplier() {
+    return 1 + Math.min(3, Math.floor(this.streak / 6));
+  }
+
+  get target(): SessionNote | undefined {
+    return this.notes.find((n) => n.state === 'pending');
+  }
+
+  /** Beat mode: move to `seconds` after beat 0, as heard by the player. */
+  seek(seconds: number, latency: number) {
+    this.beat = seconds / this.secondsPerBeat;
+    for (const note of this.notes) {
+      if (note.state !== 'pending') continue;
+      const due = note.beat * this.secondsPerBeat;
+      if (this.auto) {
+        if (seconds >= due) this.register(note, 'perfect', 0);
+      } else if (seconds > due + this.limits[note.id]! + (note.tones ? CHORD_REPORT_DELAY : REPORT_DELAY) + latency) {
+        note.state = 'missed';
+        this.streak = 0;
+        const instead = this.suspects.get(note.id);
+        if (instead === undefined) this.events.miss(note);
+        else this.events.wrong(note, instead);
+      }
+    }
+    if (this.beat >= this.chart.beats + 0.5) this.end();
+  }
+
+  /** Wait mode: roll forward, but stop at the next unplayed note. */
+  advance(dt: number) {
+    const target = this.target;
+    const rush = this.beat < this.rushTo ? 5 : 1;
+    const next = this.beat + (dt / this.secondsPerBeat) * rush;
+    this.beat = target ? Math.min(next, target.beat) : next;
+    const last = this.notes.at(-1);
+    if (!target && last && this.beat >= last.beat + 1.5) this.end();
+  }
+
+  /** A string is sounding this note now. Only matters for notes that are not plucked. */
+  sounding(midi: number, seconds: number) {
+    const same = this.held.midi === midi ? this.held.count + 1 : 1;
+    this.held = { midi, count: same };
+    if (same < 2 || this.finished || this.auto) return;
+    if (this.mode === 'wait') {
+      const target = this.target;
+      if (!target || !legato(target) || target.midi !== midi || target.beat - this.beat > EARLIEST_BEATS) return;
+      this.rushTo = target.beat;
+      this.lastHit = { midi, pluckTime: seconds };
+      this.register(target, target.wrongTries ? 'ok' : 'perfect', null);
+      return;
+    }
+    const at = seconds - this.shift;
+    const note = this.notes.find((n) => n.state === 'pending' && legato(n) && n.midi === midi && Math.abs(at - n.beat * this.secondsPerBeat) <= this.limits[n.id]!);
+    // The note it starts from comes first.
+    if (!note || this.notes[note.id - 1]?.state === 'pending') return;
+    const delta = at - note.beat * this.secondsPerBeat;
+    this.register(note, WINDOW.find(([, w]) => Math.abs(delta) <= w)?.[0] ?? 'ok', delta);
+  }
+
+  /** Hammer-ons and the like while other strings ring: one string goes from one note to the next. `late`: seconds to take off frame times. */
+  listen(frame: PitchFrame, late: number) {
+    this.frames.push(frame);
+    if (this.frames.length > 24) this.frames.shift();
+    if (this.finished || this.auto) return;
+    const wanted = this.mode === 'wait' ? [this.target] : this.notes.filter((n) => n.state === 'pending' && legato(n) && Math.abs(frame.time - late - this.shift - n.beat * this.secondsPerBeat) <= this.limits[n.id]! + 0.1);
+    for (const note of wanted) {
+      const from = note && this.notes[note.id - 1];
+      if (!note || !legato(note) || !from || from.state === 'pending') continue;
+      const time = turned(this.frames, from.midi, note.midi);
+      if (time === null) continue;
+      if (this.mode === 'wait') {
+        if (note.beat - this.beat > EARLIEST_BEATS) return;
+        this.rushTo = note.beat;
+        this.lastHit = { midi: note.midi, pluckTime: time };
+        this.register(note, note.wrongTries ? 'ok' : 'perfect', null);
+        return;
+      }
+      const delta = time - late - this.shift - note.beat * this.secondsPerBeat;
+      if (Math.abs(delta) > this.limits[note.id]!) continue;
+      this.register(note, WINDOW.find(([, w]) => Math.abs(delta) <= w)?.[0] ?? 'ok', delta);
+      return;
+    }
+  }
+
+  /** A whole strum, for notes that are chords. */
+  strum(s: Strum, seconds: number) {
+    if (this.finished || this.auto || this.used.has(s.id)) return;
+    if (this.mode === 'wait') {
+      const target = this.target;
+      if (!target?.tones || target.beat - this.beat > EARLIEST_BEATS) return;
+      // A slow strum can sound like two attacks.
+      if (this.lastHit && s.time - this.lastHit.pluckTime < 0.3) return;
+      // A chord that rings on: only one or two of its notes swell now and then, never many at once.
+      if (s.faint && s.faint.length < 5 && this.lastHit?.midi === target.midi) return;
+      if (strumMatches(s, target.tones)) {
+        this.used.add(s.id);
+        this.rushTo = target.beat;
+        this.lastHit = { midi: target.midi, pluckTime: s.time };
+        this.register(target, target.wrongTries ? 'ok' : 'perfect', null);
+      } else if (s.final && target.beat - this.beat <= 1) {
+        const heard = strumHeard(s);
+        // Say nothing about a chord that rings on, or about a single string brushed by accident.
+        if (heard === null) return;
+        target.wrongTries++;
+        this.streak = 0;
+        this.events.wrong(target, heard);
+      }
+      return;
+    }
+    const at = seconds - this.shift;
+    const distance = (n: SessionNote) => Math.abs(at - n.beat * this.secondsPerBeat);
+    const around = this.notes.filter((n) => n.tones && distance(n) <= this.limits[n.id]!).sort((a, b) => distance(a) - distance(b));
+    const near = around.filter((n) => n.state === 'pending');
+    const best = near.find((n) => strumMatches(s, n.tones!));
+    // One stroke heard twice must not also earn the stroke next to it.
+    if (best && around[0]!.state === 'hit' && distance(best) > distance(around[0]!) + 0.05) return;
+    if (best) {
+      this.used.add(s.id);
+      const delta = at - best.beat * this.secondsPerBeat;
+      this.register(best, WINDOW.find(([, w]) => Math.abs(delta) <= w)?.[0] ?? 'ok', delta);
+    } else if (near[0] && s.final) {
+      const heard = strumHeard(s);
+      if (heard === null) return;
+      near[0].wrongTries++;
+      this.suspects.set(near[0].id, heard);
+    }
+  }
+
+  /** `seconds` is when the pluck happened, on the same clock as `seek`. */
+  pluck(p: Pluck, seconds: number) {
+    if (this.finished || this.auto) return;
+    if (this.mode === 'wait') this.pluckWaiting(p);
+    else {
+      this.pluckInTime(p, seconds - this.shift);
+      if (p.final && this.events.aligned) this.checkAlignment(p, seconds - this.shift);
+    }
+  }
+
+  /**
+   * With an unknown sound delay (Bluetooth, mostly) every pluck lands late by the same amount.
+   * When the right notes keep arriving consistently off, move the ruler instead of blaming the player.
+   */
+  private checkAlignment(p: Pluck, seconds: number) {
+    this.played.push({ p, seconds });
+    const offsets: number[] = [];
+    for (const { p: q, seconds: at } of this.played.slice(-7)) {
+      let nearest = Infinity;
+      for (const n of this.notes) {
+        if (n.tones) continue;
+        const off = at - n.beat * this.secondsPerBeat;
+        if (Math.abs(off) < Math.min(0.6, Math.abs(nearest)) && fits(q, n)) nearest = off;
+      }
+      if (nearest !== Infinity) offsets.push(nearest);
+    }
+    if (offsets.length < 6) return;
+    offsets.sort((a, b) => a - b);
+    const middle = offsets[offsets.length >> 1]!;
+    const steady = offsets[offsets.length - 2]! - offsets[1]! < 0.1;
+    if (!steady || Math.abs(middle) < ALIGN_FROM) return;
+
+    this.shift += middle;
+    const plucks = this.played.splice(0).map(({ p: q, seconds: at }) => ({ q, at: at - middle }));
+    // Give back notes that were only missed because of the wrong delay.
+    for (const note of this.notes) {
+      if (note.state === 'hit') continue;
+      const due = note.beat * this.secondsPerBeat;
+      const match = plucks.find(({ q, at }) => !this.used.has(q.id) && Math.abs(at - due) <= this.limits[note.id]! && !note.tones && fits(q, note));
+      if (!match) continue;
+      this.used.add(match.q.id);
+      this.register(note, 'good', match.at - due);
+    }
+    this.events.aligned?.(middle);
+  }
+
+  private pluckWaiting(p: Pluck) {
+    if (this.used.has(p.id)) return;
+    const target = this.target;
+    if (!target || target.tones) return;
+    const away = target.beat - this.beat;
+    // Playing a note as soon as it comes into view is fine: nobody has to wait for the line.
+    if (away > EARLIEST_BEATS) return;
+    // What still rings must not tick off the same note again.
+    if (p.faint && this.lastHit?.midi === target.midi) return;
+    if (fits(p, target)) {
+      this.used.add(p.id);
+      this.lastHit = { midi: target.midi, pluckTime: p.time };
+      this.rushTo = target.beat;
+      this.register(target, target.wrongTries ? 'ok' : 'perfect', null);
+      return;
+    }
+    if (!p.final || away > 1) return;
+    const heard = pluckHeard(p);
+    if (heard === null || heard === target.midi) return;
+    // The tail of the note just played is not a mistake.
+    if (this.lastHit && heard === this.lastHit.midi && p.time - this.lastHit.pluckTime < 0.35) return;
+    target.wrongTries++;
+    this.streak = 0;
+    this.events.wrong(target, heard);
+  }
+
+  private pluckInTime(p: Pluck, seconds: number) {
+    if (this.used.has(p.id)) return;
+    let best: SessionNote | null = null;
+    let nearest: SessionNote | null = null;
+    const distance = (n: SessionNote) => Math.abs(seconds - n.beat * this.secondsPerBeat);
+    for (const note of this.notes) {
+      if (note.tones || note.state !== 'pending' || distance(note) > this.limits[note.id]!) continue;
+      if (!nearest || distance(note) < distance(nearest)) nearest = note;
+      if (fits(p, note) && (!best || distance(note) < distance(best))) best = note;
+    }
+    if (best) {
+      this.used.add(p.id);
+      const delta = seconds - best.beat * this.secondsPerBeat;
+      const grade = WINDOW.find(([, limit]) => Math.abs(delta) <= limit)?.[0] ?? 'ok';
+      this.register(best, grade, delta);
+    } else if (p.final && nearest) {
+      const heard = pluckHeard(p);
+      if (heard === null || heard === nearest.midi) return;
+      // Say so only if the right note never comes: it may already be on its way.
+      nearest.wrongTries++;
+      this.suspects.set(nearest.id, heard);
+    }
+  }
+
+  private register(note: SessionNote, grade: Grade, delta: number | null) {
+    note.state = 'hit';
+    note.grade = grade;
+    if (delta !== null) note.delta = delta;
+    this.streak++;
+    this.bestStreak = Math.max(this.bestStreak, this.streak);
+    this.score += POINTS[grade] * this.multiplier;
+    this.events.hit(note);
+  }
+
+  private end() {
+    if (this.finished) return;
+    this.finished = true;
+    this.events.finish();
+  }
+
+  /** Share of the last eight decided notes that were hit; drives the fire. */
+  get warmth() {
+    const decided = this.notes.filter((n) => n.state !== 'pending').slice(-8);
+    if (!decided.length) return 0.5;
+    const good = decided.filter((n) => n.state === 'hit').length;
+    return good / Math.max(4, decided.length);
+  }
+
+  result(): SessionResult {
+    const hits = this.notes.filter((n) => n.state === 'hit');
+    const clean = this.mode === 'wait' ? hits.filter((n) => n.wrongTries === 0) : hits;
+    const accuracy = this.notes.length ? clean.length / this.notes.length : 0;
+    const deltas = hits.map((n) => n.delta).filter((d): d is number => d !== undefined);
+    deltas.sort((a, b) => a - b);
+    return {
+      total: this.notes.length,
+      hits: hits.length,
+      accuracy,
+      score: this.score,
+      bestStreak: this.bestStreak,
+      stars: starsFor(accuracy),
+      tendency: this.mode === 'beat' && deltas.length >= 4 ? deltas[deltas.length >> 1]! : null,
+    };
+  }
+}
