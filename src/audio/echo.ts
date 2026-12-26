@@ -6,6 +6,20 @@ export const LEAK_DB = 3;
 /** Loudness is averaged over roughly this many blocks: about 2.5 seconds. */
 const VOLUME_MEMORY = 1 - 1 / 235;
 
+/** How far the arrival of the brush sound has to stand out of what was learned. Noise alone reaches 14, speakers at least 19. */
+const CLEAR = 16;
+
+/**
+ * Checking whether the sound check still fits: blocks per look, and how many more bad looks than good ones
+ * prove that it does not. One long note of the guitar can spoil a few.
+ */
+const LOOK = 16;
+const PROOF = 9;
+/** The microphone hears at most this much more than the app alone would sound: nobody plays. */
+const ALONE = 1.5;
+/** Share of the app's sound that has to be found where it was predicted. */
+const FITS = 0.6;
+
 /** A set of spectra, one per slice of time. */
 class Slices {
   readonly re: Float64Array[];
@@ -57,6 +71,9 @@ export class EchoCanceller {
   private volume = 1;
   private match = 0;
   private expected = 0;
+  /** The same over the last blocks only, and all that the microphone heard meanwhile. */
+  private look = { match: 0, expected: 0, all: 0, blocks: 0 };
+  private bad = 0;
 
   constructor(
     readonly block = 256,
@@ -99,7 +116,7 @@ export class EchoCanceller {
    * Learn from a recording of the app playing while nobody else does.
    * Returns how much of the app's sound can be removed (dB) and its delay in samples.
    */
-  train(recording: { mic: Float32Array; ref: Float32Array }[]): { removed: number; delay: number } {
+  train(recording: { mic: Float32Array; ref: Float32Array }[]): { leaks: boolean; removed: number; delay: number } {
     const { block, partitions, bins, re, im } = this;
     const join = (key: 'mic' | 'ref') => {
       const all = new Float64Array(recording.length * block);
@@ -130,12 +147,14 @@ export class EchoCanceller {
     }
     this.forgetSound();
     const removed = 10 * Math.log10(heard / remaining);
-    // Headphones: there is nothing to cancel, so make sure nothing is ever added.
-    this.learned = removed >= LEAK_DB;
     this.outdated = false;
     let delay = 0;
     for (let i = 0; i < response.length; i++) if (Math.abs(response[i]!) > Math.abs(response[delay]!)) delay = i;
-    return { removed, delay };
+    // Headphones: there is nothing to cancel, so make sure nothing is ever added.
+    // Somebody talking can drown the brush sound, but the moment of its arrival still stands out.
+    const usual = Math.sqrt(response.reduce((sum, v) => sum + v * v, 0) / response.length);
+    this.learned = removed >= LEAK_DB || Math.abs(response[delay]!) > CLEAR * usual;
+    return { leaks: this.learned, removed, delay };
   }
 
   /** Whether the app is playing, or its last sound may still be in the room. */
@@ -150,16 +169,35 @@ export class EchoCanceller {
   private followVolume(mic: Float32Array) {
     let match = 0;
     let expected = 0;
+    let all = 0;
     for (let i = 0; i < this.block; i++) {
       match += mic[i]! * this.guess[i]!;
       expected += this.guess[i]! ** 2;
+      all += mic[i]! ** 2;
     }
     if (expected < 1e-8 * this.block) return;
+    this.checkFit(match, expected, all);
     this.match = VOLUME_MEMORY * this.match + match;
     this.expected = VOLUME_MEMORY * this.expected + expected;
     const now = Math.max(0, Math.min(6, this.match / this.expected));
     this.volume = Math.abs(now - 1) < 0.15 ? 1 : now;
-    if (now < 0.6 || now > 1.7) this.outdated = true;
+  }
+
+  /**
+   * After the laptop was moved the app's sound is still there, but not as predicted. That can only be
+   * told while nothing else is much louder, and then the guitar cannot be the reason.
+   */
+  private checkFit(match: number, expected: number, all: number) {
+    const { look } = this;
+    look.match += match;
+    look.expected += expected;
+    look.all += all;
+    if (++look.blocks < LOOK) return;
+    const found = Math.max(0, look.match) ** 2 / look.expected / Math.min(look.all, look.expected);
+    const bad = look.all < ALONE * look.expected && found < FITS;
+    this.bad = bad ? Math.min(PROOF, this.bad + 1) : Math.max(0, this.bad - 1);
+    if (this.bad === PROOF) this.outdated = true;
+    this.look = { match: 0, expected: 0, all: 0, blocks: 0 };
   }
 
   private remember(ref: Float32Array) {
@@ -210,6 +248,8 @@ export class EchoCanceller {
     // Start out trusting the sound check.
     this.volume = 1;
     this.match = this.expected = 1e-3 * this.block;
+    this.look = { match: 0, expected: 0, all: 0, blocks: 0 };
+    this.bad = 0;
   }
 }
 

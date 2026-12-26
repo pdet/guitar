@@ -20,7 +20,7 @@ function noise(seed: number) {
   };
 }
 
-function room(x: Float32Array, gain: number, seed = 3) {
+function room(x: Float32Array, gain: number, delay: number, seed = 3) {
   const rand = noise(seed);
   const taps: [number, number][] = [[0, 1]];
   for (let i = 0; i < 36; i++) {
@@ -35,7 +35,7 @@ function room(x: Float32Array, gain: number, seed = 3) {
     speaker[i] = v - 0.06 * v * v * v; // ... and distort a little
   }
   const out = new Float32Array(x.length);
-  const late = Math.floor(DELAY * SR);
+  const late = Math.floor(delay * SR);
   for (const [t, a] of taps) for (let i = late + t; i < x.length; i++) out[i]! += a * gain * speaker[i - late - t]!;
   return out;
 }
@@ -55,9 +55,14 @@ interface Scene {
   volume?: number;
   /** The microphone is muted or unplugged halfway through. */
   muted?: boolean;
+  /** Noise in the room during the sound check only. */
+  chatter?: number;
+  /** Seconds from the app to the microphone, and what the browser says about it. */
+  delay?: number;
+  outputDelay?: number;
 }
 
-function perform({ chart: source, chords, bpm, guitar, leak, playing = true, late = 0, moved = false, volume = 1, muted = false }: Scene) {
+function perform({ chart: source, chords, bpm, guitar, leak, playing = true, late = 0, moved = false, volume = 1, muted = false, chatter = 0, delay = DELAY, outputDelay = 0 }: Scene) {
   const chart = parseChart(source);
   const spb = 60 / bpm;
   const zero = 2.2 + 4 * spb;
@@ -72,11 +77,11 @@ function perform({ chart: source, chords, bpm, guitar, leak, playing = true, lat
   for (let b = -4; b < chart.beats; b++) add(b % 4 ? plain : accent, zero + b * spb, 0.7);
   if (chords) add(renderBand(parseChords(chords), spb, SR), zero, 0.7);
 
-  const mic = room(app, leak);
-  if (moved) mic.set(room(app, leak, 8).subarray(length >> 1), length >> 1);
+  const mic = room(app, leak, delay);
+  if (moved) mic.set(room(app, leak, delay + 0.001, 8).subarray(length >> 1), length >> 1);
   for (let i = length >> 1; i < length; i++) mic[i]! *= volume;
   const rand = noise(9);
-  for (let i = 0; i < length; i++) mic[i]! += (rand() - 0.5) * 0.0006;
+  for (let i = 0; i < length; i++) mic[i]! += (rand() - 0.5) * (i < 2.05 * SR ? 0.0006 + chatter : 0.0006);
   if (playing) {
     chart.notes.forEach((n, i) => {
       const next = chart.notes.slice(i + 1).find((m) => m.string === n.string);
@@ -99,16 +104,16 @@ function perform({ chart: source, chords, bpm, guitar, leak, playing = true, lat
   const detector = new Detector(SR);
   let stray = 0;
   let check: SoundCheck | null = null;
-  detector.beginSoundCheck();
+  detector.beginSoundCheck(outputDelay);
   for (let i = 0; i + 512 <= length; i += 512) {
     const now = (i + 512) / SR;
     if (!check && now > 2.05) check = detector.endSoundCheck();
     for (const e of detector.push(mic.subarray(i, i + 512), i, app.subarray(i, i + 512))) {
       if (e.type !== 'pluck' || e.time < 2.1) continue;
       if (!playing && chart.notes.some((n) => pluckMatches(e as Pluck, n.midi))) stray++;
-      session.pluck(e, e.time - zero - DELAY);
+      session.pluck(e, e.time - zero - delay);
     }
-    session.seek(now - zero - DELAY, 0);
+    session.seek(now - zero - delay, 0);
   }
   return { hits: session.notes.filter((n) => n.state === 'hit').length, total: chart.notes.length, wrong, stray, check: check!, roomChanged: detector.roomChanged };
 }
@@ -119,6 +124,9 @@ const TUNE = {
   chords: 'C G G:2 C:2 Am:1 D7:1 G:2',
   bpm: 80,
 };
+
+/** Accompaniment and tune share most of their notes. */
+const SONG = { chart: 'C3 G3 C4 E4 | G3 B3 D4 G3 | A3 C4 E4 A3 | C3 E3 G3 C4 | G3 D4 B3 G3 | A3 E4 C4 A3', chords: 'C G Am C G Am', bpm: 90 };
 
 describe('own sound against the guitar', () => {
   it.each([
@@ -147,7 +155,14 @@ describe('own sound against the guitar', () => {
   it.each([2.5, 0.3])('copes with the volume being changed by %f halfway', (volume) => {
     const r = perform({ ...TUNE, guitar: 0.12, leak: 0.2, volume });
     expect(r.hits).toBeGreaterThanOrEqual(r.total - 1);
-    expect(r.roomChanged).toBe(true);
+  });
+
+  it.each([0.12, 0.3])('does not take a guitar as loud as %f for a change in the room', (guitar) => {
+    expect(perform({ ...TUNE, guitar, leak: 0.3 }).roomChanged).toBe(false);
+  });
+
+  it('notices that the laptop was moved', () => {
+    expect(perform({ ...SONG, guitar: 0, leak: 0.5, playing: false, moved: true }).roomChanged).toBe(true);
   });
 
   it.each([
@@ -162,6 +177,17 @@ describe('own sound against the guitar', () => {
   it('notices headphones, where nothing leaks', () => {
     const r = perform({ ...OPEN_STRINGS, guitar: 0.12, leak: 0 });
     expect(r.check.leaks).toBe(false);
+  });
+
+  it('knows speakers from headphones although somebody talks louder than the brush sound', () => {
+    expect(perform({ ...OPEN_STRINGS, guitar: 0, leak: 0.1, playing: false, chatter: 0.04 }).check).toMatchObject({ leaks: true });
+    for (const chatter of [0.0006, 0.04]) expect(perform({ ...OPEN_STRINGS, guitar: 0, leak: 0, playing: false, chatter }).check).toMatchObject({ leaks: false });
+  });
+
+  it('learns the way through a wireless speaker that was connected later', () => {
+    const { check } = perform({ ...OPEN_STRINGS, guitar: 0, leak: 0.3, playing: false, delay: 0.3, outputDelay: 0.22 });
+    expect(check.leaks).toBe(true);
+    expect(Math.abs(check.delay - 0.3)).toBeLessThan(0.004);
   });
 
   it('measures the sound delay of speakers by itself', () => {

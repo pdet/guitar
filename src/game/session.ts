@@ -1,4 +1,4 @@
-import { pinchMatches, type PitchFrame, type Pluck, pluckHeard, pluckMatches, type Strum, strumHeard, strumMatches, struckAgain, struckAnew, turned } from '../audio/detector';
+import { pinchMatches, type PitchFrame, type Pluck, pluckHeard, pluckMatches, type Strum, strumHeard, strumMatches, struckAgain, struckAnew, turned, wrongNote } from '../audio/detector';
 import type { Chart, ChartNote } from '../course/chart';
 import { OPEN_MIDI } from '../music';
 
@@ -122,6 +122,8 @@ export class Session {
   private shift = 0;
   private rushTo = -Infinity;
   private lastHit: { midi: number; pluckTime: number } | null = null;
+  /** Wait mode: when the chord that is due was last heard, credited or not. */
+  private lastStroke = -Infinity;
 
   constructor(
     readonly chart: Chart,
@@ -228,8 +230,8 @@ export class Session {
     if (!target && last && this.beat >= last.beat + 1.5) this.end();
   }
 
-  /** A string is sounding this note now. Only matters for notes that are not plucked. */
-  sounding(midi: number, seconds: number) {
+  /** A string is sounding this note now. Only matters for notes that are not plucked. `late`: seconds to take off `time`. */
+  sounding(midi: number, time: number, late = 0) {
     const same = this.held.midi === midi ? this.held.count + 1 : 1;
     this.held = { midi, count: same };
     if (same < 2 || this.finished || this.auto) return;
@@ -237,11 +239,11 @@ export class Session {
       const target = this.target;
       if (!target || !legato(target) || target.midi !== midi || target.beat - this.beat > EARLIEST_BEATS) return;
       this.rushTo = target.beat;
-      this.lastHit = { midi, pluckTime: seconds };
+      this.lastHit = { midi, pluckTime: time };
       this.register(target, target.wrongTries ? 'ok' : 'perfect', null);
       return;
     }
-    const at = seconds - this.shift;
+    const at = time - late - this.shift;
     const note = this.notes.find((n) => n.state === 'pending' && legato(n) && n.midi === midi && Math.abs(at - n.beat * this.secondsPerBeat) <= this.limits[n.id]!);
     // The note it starts from comes first.
     if (!note || this.notes[note.id - 1]?.state === 'pending') return;
@@ -286,11 +288,15 @@ export class Session {
     if (this.mode === 'wait') {
       const target = this.target;
       if (!target?.tones || target.beat - this.beat > EARLIEST_BEATS) return;
-      // A slow strum can sound like two attacks.
-      if (this.lastHit && s.time - this.lastHit.pluckTime < 0.3) return;
+      // A slow strum sounds like several attacks, each close behind the one before.
+      const right = strumMatches(s, target.tones);
+      const credited = this.lastHit?.pluckTime ?? -Infinity;
+      const close = s.time - Math.max(credited, this.lastStroke) < 0.16;
+      if (right) this.lastStroke = Math.max(this.lastStroke, s.time);
+      if (s.time - credited < 0.3 && (!right || close)) return;
       // A chord that rings on: only one or two of its notes swell now and then, never many at once.
       if (s.faint && s.faint.length < 5 && this.lastHit?.midi === target.midi) return;
-      if (strumMatches(s, target.tones)) {
+      if (right) {
         this.used.add(s.id);
         this.rushTo = target.beat;
         this.lastHit = { midi: target.midi, pluckTime: s.time };
@@ -404,7 +410,7 @@ export class Session {
       return;
     }
     if (!p.final || away > 1 || !this.answers(p.time)) return;
-    const heard = pluckHeard(p);
+    const heard = wrongNote(p);
     if (heard === null || heard === target.midi) return;
     // The tail of the note just played is not a mistake.
     if (this.lastHit && heard === this.lastHit.midi && p.time - this.lastHit.pluckTime < 0.35) return;
@@ -434,9 +440,10 @@ export class Session {
       const grade = WINDOW.find(([, limit]) => Math.abs(delta) <= limit)?.[0] ?? 'ok';
       this.register(best, grade, delta);
     } else if (p.final) {
-      const heard = pluckHeard(p);
+      const sounded = pluckHeard(p);
       // While a chord is due, single notes of the strum mean nothing.
-      if (!this.notes.some((n) => n.tones && distance(n) <= this.limits[n.id]!)) this.stray(seconds, (n) => !n.tones && n.midi === heard);
+      if (!this.notes.some((n) => n.tones && distance(n) <= this.limits[n.id]!)) this.stray(seconds, (n) => !n.tones && n.midi === sounded);
+      const heard = wrongNote(p);
       if (!nearest || heard === null || heard === nearest.midi) return;
       // Say so only if the right note never comes: it may already be on its way.
       nearest.wrongTries++;

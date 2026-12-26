@@ -1,6 +1,6 @@
 import { freqToMidi, midiToFreq } from '../music';
 import { FFT, lowPass } from './dsp';
-import { EchoCanceller, LEAK_DB } from './echo';
+import { EchoCanceller } from './echo';
 import { LISTEN_CEILING } from './sounds';
 import { CHORD_TONES, chordHeard, chordMatches, noteColours } from './strum';
 import { hann, Tones } from './tones';
@@ -75,6 +75,8 @@ export interface Pluck {
   fresh: number;
   /** Extra brightness (dB) still there a moment after the attack. A tick or a tap leaves none. */
   lasting: number;
+  /** The pitch has not moved since the report before, as when a string sounds. A voice glides. */
+  steady: boolean;
   /** For an attack that hardly made the whole sound louder: the notes that did become louder. */
   faint?: number[];
   /** What the strings that already rang would not have done by themselves. Missing where nobody can tell. */
@@ -102,6 +104,8 @@ export interface Strum {
   faint?: number[];
   /** For a faint attack: brightness (dB) it brought back. Missing where nothing bright can be heard. */
   treble?: number;
+  /** A clear attack that was only a knock: its brightness was gone at once. */
+  knock?: true;
 }
 
 export type DetectorEvent = PitchFrame | Pluck | Strum;
@@ -222,6 +226,11 @@ const NEWS = {
   single: 0.65,
 };
 const NEWS_FFT = 2048;
+/**
+ * Brightness (dB) of a knock: it fades at once and leaves none behind, or a little when it dropped far.
+ * Below `clear` above the app's own brightness nothing can be told.
+ */
+const KNOCK = { none: 1, fade: 2.5, little: 5, drop: 10, clear: 6 };
 const FAINT_WINDOW = 1024;
 const FAINT_LOW = 40;
 const FAINT_HISTORY = 12;
@@ -288,7 +297,7 @@ export class Detector {
   private readonly micBlock = new Float32Array(BLOCK);
   private readonly refBlock = new Float32Array(BLOCK);
   private readonly canceller = new EchoCanceller(BLOCK);
-  private readonly refDelay: Float32Array;
+  private refDelay = new Float32Array(1);
   private refDelayAt = 0;
   private recording: { mic: Float32Array; ref: Float32Array }[] | null = null;
 
@@ -331,7 +340,7 @@ export class Detector {
   private lastWasFaint = false;
   /** A note that seems to gain: decided a few blocks later. */
   private doubt: { before: Float32Array; first: number[]; age: number } | null = null;
-  private pending: { id: number; time: number; stage: number; chord: number; faint?: number[]; treble?: number | null; expected?: Float64Array | null }[] = [];
+  private pending: { id: number; time: number; stage: number; chord: number; faint?: number[]; treble?: number | null; knock?: boolean; pitch?: number | null; expected?: Float64Array | null }[] = [];
   /** When strings were struck for certain. */
   private readonly strokes: number[] = [];
   private readonly newsFir: Float32Array;
@@ -340,11 +349,7 @@ export class Detector {
   private readonly fft = new FFT(NEWS_FFT);
   private skipping = false;
 
-  /** `outputDelay`: seconds the app's sound needs to get out of the speaker, if known to be long. */
-  constructor(
-    readonly sampleRate: number,
-    outputDelay = 0,
-  ) {
+  constructor(readonly sampleRate: number) {
     this.decimation = Math.max(1, Math.round(sampleRate / RATE));
     this.halfRate = sampleRate / this.decimation;
     this.ring = new Float32Array(Math.ceil(this.halfRate * RING_SECONDS));
@@ -354,7 +359,6 @@ export class Detector {
     this.refLine = new Decimator(this.fir, this.decimation);
     this.newsStep = Math.max(1, Math.round(this.halfRate / NEWS.rate));
     this.newsFir = lowPass(NEWS.ceiling + 100, 500, this.halfRate);
-    this.refDelay = new Float32Array(Math.floor(outputDelay * this.halfRate) + 1);
     this.brightMic.tune(BRIGHT.from / this.halfRate);
     this.brightEcho.tune(BRIGHT.from / this.halfRate);
     const tones = (from: number, to: number, multiples = [1]) =>
@@ -400,16 +404,21 @@ export class Detector {
     return this.canceller.outdated;
   }
 
-  /** Start recording the sound check. Call endSoundCheck once it has faded out. */
-  beginSoundCheck() {
+  /**
+   * Start recording the sound check. Call endSoundCheck once it has faded out.
+   * `outputDelay`: seconds the app's sound needs to get out of the speaker, if known to be long.
+   */
+  beginSoundCheck(outputDelay = 0) {
+    this.refDelay = new Float32Array(Math.floor(outputDelay * this.halfRate) + 1);
+    this.refDelayAt = 0;
     this.recording = [];
   }
 
   /** Whether the app's own sound reaches the microphone, and how long it takes to get there. */
   endSoundCheck(): SoundCheck {
-    const { removed, delay } = this.canceller.train(this.recording ?? []);
+    const { leaks, removed, delay } = this.canceller.train(this.recording ?? []);
     this.recording = null;
-    return { leaks: removed >= LEAK_DB, removed, delay: (delay + this.refDelay.length - 1) / this.halfRate };
+    return { leaks, removed, delay: (delay + this.refDelay.length - 1) / this.halfRate };
   }
 
   private takeBlock(events: DetectorEvent[]) {
@@ -611,6 +620,19 @@ export class Detector {
     return later < peak - 25 ? 0 : later - this.brightest(time - 0.05, time - 0.008);
   }
 
+  /**
+   * A tap on the wood, a key or a foot while a chord rings on. Strings stay bright for a while and
+   * bring back what the ringing chord had lost, a knock does neither.
+   */
+  private knocked(time: number) {
+    const peak = this.brightest(time, time + 0.02);
+    const later = this.brightest(time + 0.028, time + 0.045);
+    const gained = later - this.brightest(time - 0.05, time - 0.008);
+    const doubt = this.brightest(time, time + 0.045, this.brightDoubt);
+    if (later < doubt && peak < doubt + KNOCK.clear) return false;
+    return gained < KNOCK.little && later < peak - (gained < KNOCK.none ? KNOCK.fade : KNOCK.drop);
+  }
+
   /** Brightness (dB) gained around a faint attack, whose time is only roughly known. */
   private treble(time: number): number | undefined {
     const after = this.brightest(time - 0.02, time + 0.045);
@@ -636,19 +658,24 @@ export class Detector {
 
   private reportPlucks(events: DetectorEvent[]) {
     for (const p of this.pending) {
-      if (p.faint && p.treble === undefined && this.now >= p.time + 0.05) {
-        p.treble = this.treble(p.time) ?? null;
-        if ((p.treble ?? 0) > TREBLE.struck) this.strokes.push(p.time);
+      if (this.now >= p.time + 0.05) {
+        if (p.faint && p.treble === undefined) {
+          p.treble = this.treble(p.time) ?? null;
+          if ((p.treble ?? 0) > TREBLE.struck) this.strokes.push(p.time);
+        }
+        if (!p.faint) p.knock ??= this.knocked(p.time);
       }
       while (p.stage < STAGES.length && this.now >= p.time + STAGES[p.stage]!.at) {
         const guard = p.faint ? NEWS.faintGuard : NEWS.guard;
         if (p.expected === undefined) p.expected = this.expected(p.time - guard);
         const news = p.expected && this.news(p.expected, p.time, STAGES[p.stage]!.at, guard);
-        events.push({ ...this.analysePluck(p.id, p.time, p.stage), ...(p.faint ? { faint: p.faint } : {}), ...(news ? { news } : {}) });
+        const pluck = this.analysePluck(p.id, p.time, p.stage, p.pitch ?? null);
+        events.push({ ...pluck, ...(p.faint ? { faint: p.faint } : {}), ...(news ? { news } : {}) });
+        p.pitch = pluck.pitch;
         p.stage++;
       }
       while (p.chord < CHORD_STAGES.length && this.now >= p.time + CHORD_STAGES[p.chord]!.at) {
-        events.push({ ...this.analyseStrum(p.id, p.time, p.chord), ...(p.faint ? { faint: p.faint } : {}), ...(p.treble == null ? {} : { treble: p.treble }) });
+        events.push({ ...this.analyseStrum(p.id, p.time, p.chord), ...(p.faint ? { faint: p.faint } : {}), ...(p.treble == null ? {} : { treble: p.treble }), ...(p.knock ? { knock: true } : {}) });
         p.chord++;
       }
     }
@@ -674,7 +701,7 @@ export class Detector {
     };
   }
 
-  private analysePluck(id: number, time: number, stage: number): Pluck {
+  private analysePluck(id: number, time: number, stage: number, earlier: number | null): Pluck {
     const span = STAGES[stage]!;
     const after = this.window(time + span.from, time + span.at);
     const length = after.length / this.halfRate;
@@ -743,13 +770,14 @@ export class Detector {
       grown.push(a / (then(f) + 1e-6));
     }
     const strongestTone = Math.max(1e-9, ...tones);
+    const pitch = freq === null ? null : freqToMidi(freq);
     return {
       type: 'pluck',
       id,
       time,
       stage,
       final: stage === STAGES.length - 1,
-      pitch: freq === null ? null : freqToMidi(freq),
+      pitch,
       clarity,
       level: levelOf(after),
       ownLevel: echoing ? levelOf(fadedEcho) : -120,
@@ -760,6 +788,7 @@ export class Detector {
       grown,
       fresh: top / loudest,
       lasting: this.lasting(time),
+      steady: pitch !== null && earlier !== null && Math.abs(pitch - earlier) < 0.08,
     };
   }
 
@@ -1078,7 +1107,7 @@ export function pitchHeld(f: PitchFrame): { midi: number; time: number } | null 
 }
 
 /** Could this strum be the chord with these note names? */
-export const strumMatches = (s: Strum, tones: number[]) => !leftover(s) && !partial(s, tones) && chordMatches(s.colours, tones);
+export const strumMatches = (s: Strum, tones: number[]) => !s.knock && !leftover(s) && !partial(s, tones) && chordMatches(s.colours, tones);
 
 /**
  * A chord that rings on while one string is touched has not been strummed again: at least two of
@@ -1095,7 +1124,7 @@ function partial(s: Strum, tones: number[]) {
 }
 
 /** The plain chord a strum sounded like, if that is clear. */
-export const strumHeard = (s: Strum) => (s.faint || s.level < s.ownLevel - 3 ? null : chordHeard(s.colours));
+export const strumHeard = (s: Strum) => (s.faint || s.knock || s.level < s.ownLevel - 3 ? null : chordHeard(s.colours));
 
 /** Best guess at what was actually played, for "that was a D" feedback. */
 export function pluckHeard(p: Pluck): number | null {
@@ -1104,6 +1133,9 @@ export function pluckHeard(p: Pluck): number | null {
   const pitch = confirmedPitch(p, 0.75);
   return pitch ?? struck(p);
 }
+
+/** The same, if it can only have been a string. Talk, a television and a keyboard are no mistakes of the player. */
+export const wrongNote = (p: Pluck) => (p.steady && p.lasting > 1 ? pluckHeard(p) : null);
 
 // ---------------------------------------------------------------------------
 

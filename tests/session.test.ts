@@ -3,12 +3,13 @@ import { MAX_MIDI, MIN_MIDI, type PitchFrame, type Pluck, type Strum } from '../
 import { parseChart, parseChords } from '../src/course/chart';
 import { MODULE_1 } from '../src/course/module1';
 import { Session } from '../src/game/session';
+import { strumChart } from '../src/import/arrange';
 
 let id = 0;
 const pluck = (midi: number, time = 0, final = true): Pluck => {
   const bins = MAX_MIDI - MIN_MIDI + 1;
   const at = (v: number, rest: number) => Array.from({ length: bins }, (_, i) => (i === midi - MIN_MIDI ? v : rest));
-  return { type: 'pluck', id: ++id, time, stage: 2, final, pitch: midi, clarity: 0.98, level: -20, ownLevel: -120, gained: at(1, 0.05), rise: at(20, 1), present: at(1, 0.05), tones: at(1, 0.05), grown: at(20, 1), fresh: 1, lasting: 10 };
+  return { type: 'pluck', id: ++id, time, stage: 2, final, pitch: midi, clarity: 0.98, level: -20, ownLevel: -120, gained: at(1, 0.05), rise: at(20, 1), present: at(1, 0.05), tones: at(1, 0.05), grown: at(20, 1), fresh: 1, lasting: 10, steady: true };
 };
 /** The notes of the chords, counted from C. */
 const G = [7, 11, 2];
@@ -446,6 +447,39 @@ describe('wait mode', () => {
     expect(e.wrong).not.toHaveBeenCalled();
     s.pluck(pluck(64, 14.8), 0);
     expect(e.wrong).toHaveBeenCalledOnce();
+  });
+
+  it('does not take the tail of a hammered note for a mistake', () => {
+    const e = events();
+    const s = new Session(parseChart('3/5 h3/7 2/5 r', { meter: 4, position: 5 }), 'wait', 60, e);
+    const zero = 30; // the audio clock runs since the page was opened
+    s.pluck(pluck(60, zero), 0);
+    for (let i = 0; i < 20; i++) s.advance(0.1, zero + i * 0.05);
+    s.sounding(62, zero + 1, zero);
+    s.sounding(62, zero + 1.02, zero);
+    expect(e.hit).toHaveBeenCalledTimes(2);
+    for (let i = 0; i < 10; i++) s.advance(0.02, zero + 1.05 + i * 0.02);
+    s.pluck(pluck(62, zero + 1), 1);
+    expect(e.wrong).not.toHaveBeenCalled();
+  });
+
+  it('counts every stroke of a fast hand, and a slow stroke only once', () => {
+    const play = (times: number[]) => {
+      const e = events();
+      const s = new Session(strumChart('dudududu', 4, ['G', 'G']), 'wait', 80, e);
+      let now = 0;
+      for (const t of times) {
+        s.advance(t - now, t);
+        now = t;
+        const heard = { ...strum(G), time: t };
+        // Every strum is reported twice.
+        s.strum({ ...heard, final: false }, t);
+        s.strum(heard, t);
+      }
+      return e.hit.mock.calls.length;
+    };
+    expect(play([2, 2.23, 2.46, 2.69])).toBe(4);
+    expect(play([2, 2.09, 2.18, 2.27])).toBe(1);
   });
 });
 

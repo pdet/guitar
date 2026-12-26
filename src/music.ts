@@ -25,15 +25,6 @@ export const noteName = (midi: number) => NAMES[((midi % 12) + 12) % 12]!;
 
 export const FINGER_NAME = ['open', 'index', 'middle', 'ring', 'pinky'] as const;
 
-export const ordinalString: Record<StringNo, string> = {
-  1: '1st (thinnest)',
-  2: '2nd',
-  3: '3rd',
-  4: '4th',
-  5: '5th',
-  6: '6th (thickest)',
-};
-
 const ROOTS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 
 /** The same chord some semitones higher. */

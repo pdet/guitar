@@ -62,8 +62,10 @@ export class App {
     if (playing) return;
     // A song title still being typed is saved now, not while its page is being taken down.
     (document.activeElement as HTMLElement | null)?.blur();
+    // Leave a lesson by its own door, so that it stops listening and playing. Whatever that opens gives way to the list.
+    this.ui.querySelector<HTMLButtonElement>('.card:not(.song) header .link')?.click();
     this.tab = 'songs';
-    this.trail();
+    setTimeout(() => this.trail());
   }
 
   private trail() {
@@ -148,7 +150,7 @@ export class App {
     const { lessons } = MODULES[this.tab as number]!;
     const lesson = lessons[index]!;
     const first = !isDone(lesson.id);
-    await this.audio!.ctx.resume();
+    void this.audio!.ctx.resume();
     const stars = await new LessonRunner(this.ui, this.stage, this.audio!, lesson, index + 1, { step }).run();
     if (stars === 'skipped') this.selected = Math.min(index + 1, lessons.length - 1);
     if (typeof stars === 'string') return this.trail();

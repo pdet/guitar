@@ -62,7 +62,7 @@ describe('a strumming pattern', () => {
   const chart = strumChart('d.du.udu', 4, ['D', 'G', 'Em', 'A', 'D', 'G']);
 
   /** Plays the pattern, every string ringing until it is struck again, and counts what the game hears. */
-  function play(ups: 'light' | 'left out') {
+  function play(ups: 'light' | 'left out' | 'knocks') {
     const seconds = LEAD + (chart.beats * 60) / BPM + 1;
     const out = new Float32Array(Math.ceil(seconds * SR));
     const strikes: { string: number; midi: number; at: number; level: number }[] = [];
@@ -80,6 +80,12 @@ describe('a strumming pattern', () => {
       const length = Math.min(x.length, Math.floor((stop - s.at) * SR), out.length - from);
       for (let k = 0; k < length; k++) out[from + k]! += x[k]! * s.level;
     });
+    // A knuckle on the wood: a short thud with a tick.
+    if (ups === 'knocks')
+      for (const n of chart.notes) {
+        const from = Math.floor((LEAD + (n.beat * 60) / BPM) * SR);
+        for (let k = 0; n.up && k < 0.2 * SR; k++) out[from + k]! += 0.1 * Math.sin(k * 0.025) * Math.exp(-k / 1500) + 0.1 * Math.sin(k * k * 0.37) * Math.exp(-k / 150);
+      }
     const session = new Session(chart, 'beat', BPM, { hit() {}, miss() {}, wrong() {}, finish() {} });
     const d = new Detector(SR);
     for (let i = 0; i + 1024 <= out.length; i += 1024) {
@@ -97,6 +103,12 @@ describe('a strumming pattern', () => {
     const { down, up } = play('light');
     expect(down).toBe(1);
     expect(up).toBeGreaterThan(0.8);
+  });
+
+  it('does not take a knock for a stroke while the chord rings on', () => {
+    const { down, up } = play('knocks');
+    expect(down).toBe(1);
+    expect(up).toBeLessThan(0.4);
   });
 
   it('does not credit up-strokes that were left out', () => {

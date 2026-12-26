@@ -43,6 +43,14 @@ function load(): Saved {
 
 export const saved = load();
 
+/** Another tab has saved: without this, the next save here would undo it. */
+export function readAgain() {
+  const { settings, ...rest } = load();
+  Object.assign(saved, rest);
+  // The same object as before, because the open settings write to it.
+  Object.assign(saved.settings, settings);
+}
+
 export function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify(saved));

@@ -1,7 +1,7 @@
 import '@fontsource-variable/national-park/wght.css';
 import './style.css';
 import { MODULE_1 } from './course/module1';
-import { saved } from './progress';
+import { readAgain, saved } from './progress';
 import { Stage } from './scene/stage';
 import { App } from './ui/app';
 import { h } from './ui/dom';
@@ -16,6 +16,7 @@ async function start() {
   stage.world.setLanterns(MODULE_1.map((l) => l.id in saved.stars), 0);
   const app = new App(ui, stage);
   app.title();
+  addEventListener('storage', readAgain);
   // Songs can be dropped anywhere. Without this the browser would leave the page to open the file.
   addEventListener('dragover', (e) => e.preventDefault());
   addEventListener('drop', (e) => {

@@ -31,6 +31,8 @@ export interface Piece {
   lyrics?: { beat: number; text: string }[];
 }
 
+export const NOT_QUIET = 'That was not quiet enough. Let the strings rest and say nothing for a moment. I listen once more.';
+
 export type PlayOutcome = SessionResult | 'quit' | 'restart' | 'skip';
 
 /** Runs one chart until it ends or the player leaves. */
@@ -46,7 +48,7 @@ export function play(
     const bpm = piece.bpm * speed;
     const timed = demo || piece.mode === 'beat';
     const spb = 60 / bpm;
-    const track = audio.track();
+    let track = audio.track();
     // Strums run along the lane, with chord pictures below. Everything else comes down the neck.
     const lane = isStrummed(chart.notes) ? strumLane(chart.notes, { meter, pulses, waits: !timed }) : null;
     const hands = lane && handPictures(chart.notes);
@@ -115,7 +117,7 @@ export function play(
     pauseButton.focus();
 
     // --- game
-    const roundTrip = audio.roundTrip;
+    let roundTrip = audio.roundTrip;
     let unheard = 0;
     const hears = (what: string) => {
       heard.textContent = what;
@@ -216,14 +218,20 @@ export function play(
     }
     refresh();
 
-    const zero = audio.now + 0.9 + meter * spb;
-    if (timed) {
-      for (let b = -meter; b < (pulses ? 0 : chart.beats); b++) track.click(zero + b * spb, ((b % meter) + meter) % meter === 0);
+    /** When beat 0 sounds, on the audio clock, and the beat that the music last started from. */
+    let zero = 0;
+    let from = 0;
+    /** Counts in one bar, then plays from beat `from` on. */
+    const start = () => {
+      zero = audio.now + 0.9 + (meter - from) * spb;
+      if (!timed) return;
+      for (let b = from - meter; b < (pulses ? from : chart.beats); b++) track.click(zero + b * spb, ((b % meter) + meter) % meter === 0);
       // A recording keeps time by itself after the count-in. Without it the clicks follow its beats.
-      if (!piece.recording) for (const p of pulses ?? []) if (p.beat >= 0 && p.beat < chart.beats) track.click(zero + p.beat * spb, p.strong);
-      if (piece.recording) track.recording(piece.recording, zero);
-      if (piece.band) track.band(piece.band, zero, spb, meter, chart.notes.some((n) => Math.abs((n.beat % 1) - 2 / 3) < 0.01));
-    }
+      if (!piece.recording) for (const p of pulses ?? []) if (p.beat >= from && p.beat < chart.beats) track.click(zero + p.beat * spb, p.strong);
+      if (piece.recording) track.recording(piece.recording, zero, from * spb);
+      if (piece.band) track.band(piece.band, zero, spb, meter, chart.notes.some((n) => Math.abs((n.beat % 1) - 2 / 3) < 0.01), from * spb);
+    };
+    start();
     /** The next two seconds only: thousands of strings waiting for their time would keep the audio thread too busy to play. */
     let sounded = 0;
     const soundAhead = () => {
@@ -234,9 +242,11 @@ export function play(
       }
     };
 
-    const start = audio.now;
+    /** What the microphone hears counts between these audio times: not what is played during a pause. */
+    let began = audio.now;
+    let ended = Infinity;
     /** Audio time up to which the detector has listened, and until when a lag is worth telling. */
-    let listened = start;
+    let listened = began;
     let busyUntil = 0;
     const tellLag = () => {
       if (audio.now - listened > 1) busyUntil = audio.now + 3;
@@ -260,9 +270,11 @@ export function play(
         clock += dt;
         const drift = audio.now - clock;
         clock += Math.abs(drift) > 0.06 ? drift : drift * 0.08;
-        session.seek(clock - zero - audio.outputDelay, roundTrip - audio.outputDelay);
-        const b = Math.floor(session.beat);
-        count.textContent = session.beat < 0 && b >= -meter ? String(b + meter + 1) : '';
+        const at = clock - zero - audio.outputDelay;
+        // After a pause everything stands still until the count-in is over.
+        if (!from || at >= from * spb) session.seek(at, roundTrip - audio.outputDelay);
+        const b = Math.floor(at / spb) - from;
+        count.textContent = b < 0 && b >= -meter ? String(b + meter + 1) : '';
       } else {
         session.advance(dt, audio.now);
       }
@@ -292,9 +304,10 @@ export function play(
     };
 
     // --- microphone. During a pause the detector may still tell about what was played before it.
+    const counts = (time: number) => time >= began && time <= ended;
     // A stroke that counts is named by what it counted for, any other by what it sounded like.
     const onPluck = (p: Pluck) => {
-      if (over || p.time < start) return;
+      if (over || !counts(p.time)) return;
       session.pluck(p, p.time - zero - roundTrip);
       // While a chord is due, single notes of the strum mean nothing.
       if (!p.final || session.used.has(p.id) || session.target?.tones) return;
@@ -302,7 +315,7 @@ export function play(
       if (midi !== null) hears(noteName(midi - capo));
     };
     const onStrum = (st: Strum) => {
-      if (over || st.time < start) return;
+      if (over || !counts(st.time)) return;
       session.strum(st, st.time - zero - roundTrip);
       if (!st.final || session.used.has(st.id) || !session.target?.tones) return;
       const chord = strumHeard(st);
@@ -310,10 +323,11 @@ export function play(
     };
     const onFrame = (f: PitchFrame) => {
       level.style.width = `${Math.max(0, Math.min(100, (f.level + 75) * 1.7))}%`;
-      if (over || f.time < start) return;
+      if (over) return;
       listened = f.time;
+      if (!counts(f.time)) return;
       const held = pitchHeld(f);
-      if (held) session.sounding(held.midi, held.time - zero - roundTrip);
+      if (held) session.sounding(held.midi, held.time, zero + roundTrip);
       session.listen(f, zero + roundTrip);
     };
     if (!demo) {
@@ -334,7 +348,10 @@ export function play(
       if (paused || over) return;
       paused = true;
       letSleep();
-      void audio.ctx.suspend();
+      ended = audio.now;
+      // The audio clock keeps running. Stopping it would make the microphone late from then on,
+      // and what the app learned in the sound check would no longer fit.
+      track.stop();
       menu = h(
         'div',
         { class: 'veil' },
@@ -342,33 +359,53 @@ export function play(
           'div',
           { class: 'sign small', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
           h('h2', {}, title),
-          h('div', { class: 'stack' }, button('Keep playing', resume, 'primary'), button('Start over', () => leave('restart')), button('Skip this exercise', () => leave('skip')), button('Back to the lesson', () => leave('quit'))),
+          h('div', { class: 'stack' }, audio.micReady ? button('Keep playing', () => void resume(), 'primary') : null, button('Start over', () => leave('restart'), audio.micReady ? 'plain' : 'primary'), button('Skip this exercise', () => leave('skip')), button('Back to the lesson', () => leave('quit'))),
         ),
       );
       ui.append(menu);
       hud.inert = true;
       menu.querySelector('button')!.focus();
     };
-    const resume = () => {
-      menu?.remove();
+    /** The pause menu in which the room is being learned again. */
+    let learning: HTMLElement | null = null;
+    const resume = async () => {
+      // Another microphone hears the room in another way, and that has to be learned first.
+      if (!audio.micReady) return leave('restart');
+      const veil = menu;
+      if (!veil || veil === learning) return;
+      if (timed && audio.needsSoundCheck) {
+        learning = veil;
+        const heading = h('h2', { tabindex: '-1' }, 'One quiet moment');
+        const status = h('p', { role: 'status' }, 'Let the strings rest while I listen to how my sound reaches the microphone.');
+        veil.firstElementChild!.replaceChildren(heading, status);
+        heading.focus();
+        const before = audio.roundTrip;
+        await audio.soundCheck(() => (status.textContent = NOT_QUIET)).catch(() => undefined);
+        // Meanwhile the microphone may have gone away, which has a menu of its own.
+        if (over || menu !== veil) return;
+        roundTrip += audio.roundTrip - before;
+      }
+      veil.remove();
       menu = null;
       stayAwake();
       hud.inert = false;
       pauseButton.focus();
-      void (async () => {
-        await audio.ctx.resume();
-        if (!audio.micReady) await audio.openMic().catch(() => undefined);
-        // Without a microphone there is nothing to wait for.
-        if (!audio.micReady) session.heard = Infinity;
-        clock = listened = audio.now;
-        paused = false;
-      })();
+      if (timed) {
+        track = audio.track();
+        from = Math.max(0, Math.floor(session.beat));
+        start();
+      }
+      clock = listened = audio.now;
+      // Strumming along with the count is not playing yet.
+      began = from ? zero + from * spb - 0.5 : clock;
+      ended = Infinity;
+      paused = false;
     };
     const onKey = (e: KeyboardEvent) => {
       // A key held a moment too long must not press the next button as well.
       if (e.repeat && (e.key === 'Enter' || e.key === 'Escape')) return e.preventDefault();
       if (e.key !== 'Escape') return;
-      if (paused) resume();
+      if (paused) void resume();
       else pause();
     };
     const onHide = () => {
@@ -376,12 +413,22 @@ export function play(
     };
     addEventListener('keydown', onKey);
     document.addEventListener('visibilitychange', onHide);
-    audio.onMicLost = () => pause('The microphone went away');
+    if (!demo) {
+      audio.onMicLost = () => {
+        // Also while the game is paused already.
+        menu?.remove();
+        paused = false;
+        pause('The microphone went away');
+      };
+      // Without a new sound check the app would hear its own music as playing.
+      if (timed) audio.onOutputChange = () => pause('The sound comes from somewhere else now');
+    }
 
     const leave = (outcome: PlayOutcome, delay = 0) => {
       if (over) return;
       over = true;
       audio.onMicLost = () => {};
+      audio.onOutputChange = () => {};
       audio.plucks.delete(onPluck);
       audio.strums.delete(onStrum);
       audio.frames.delete(onFrame);
@@ -391,7 +438,6 @@ export function play(
       clearTimeout(callTimer);
       track.stop();
       letSleep();
-      void audio.ctx.resume();
       setTimeout(() => {
         stage.highway.show(false);
         stage.world.aurora = 0;

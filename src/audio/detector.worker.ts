@@ -2,8 +2,9 @@ import { Detector } from './detector';
 
 /** `sent`: the wall clock, which is the same everywhere. */
 export type ToWorker =
-  | { type: 'start'; sampleRate: number; outputDelay: number; port: MessagePort }
-  | { type: 'check'; phase: 'begin' | 'end'; sent: number };
+  | { type: 'start'; sampleRate: number; port: MessagePort }
+  | { type: 'check'; phase: 'begin'; outputDelay: number; sent: number }
+  | { type: 'check'; phase: 'end'; sent: number };
 
 /** Sound that waited longer than this (ms) is late. On a busy computer it piles up. */
 const LATE = 1000;
@@ -18,7 +19,7 @@ let roomChanged = false;
 let lateSince = 0;
 let skipping = false;
 /** Sound checks that begin or end once the sound of that moment is reached. */
-const checks: { phase: 'begin' | 'end'; sent: number }[] = [];
+const checks: Extract<ToWorker, { type: 'check' }>[] = [];
 
 self.onmessage = (e: MessageEvent<ToWorker>) => {
   const message = e.data;
@@ -26,12 +27,13 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     checks.push(message);
     return;
   }
-  detector = new Detector(message.sampleRate, message.outputDelay);
+  detector = new Detector(message.sampleRate);
   message.port.onmessage = (m: MessageEvent<{ mic: Float32Array; own: Float32Array; start: number; sent?: number }>) => {
     // An older worklet, still in the browser's cache, does not say when.
     const { mic, own, start, sent = Date.now() } = m.data;
     while (checks[0] && checks[0].sent <= sent) {
-      if (checks.shift()!.phase === 'begin') detector!.beginSoundCheck();
+      const check = checks.shift()!;
+      if (check.phase === 'begin') detector!.beginSoundCheck(check.outputDelay);
       else post.postMessage({ type: 'checked', result: detector!.endSoundCheck() });
     }
     const now = Date.now();

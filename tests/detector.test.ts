@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { continued, Detector, pluckHeard, pluckMatches, type DetectorEvent, type Pluck } from '../src/audio/detector';
+import { continued, Detector, pluckHeard, pluckMatches, wrongNote, type DetectorEvent, type Pluck } from '../src/audio/detector';
 import { renderPluck } from '../src/audio/pluck';
 import { freqToMidi } from '../src/music';
 
@@ -51,6 +51,29 @@ describe('tuner frames', () => {
       expect(f.freq).not.toBeNull();
       expect(Math.abs(freqToMidi(f.freq!) - m) * 100).toBeLessThan(4);
     }
+  });
+});
+
+describe('wrong notes', () => {
+  /** A buzz of many overtones that glides like a spoken syllable, or stays. */
+  const buzz = (from: number, to: number) => {
+    const x = new Float32Array(SR * 0.3);
+    for (let i = 0, phase = 0; i < x.length; i++) {
+      phase += (from + ((to - from) * i) / x.length) / SR;
+      for (let h = 1; h <= 12; h++) x[i]! += (Math.sin(2 * Math.PI * h * phase) / h) * 0.2 * Math.min(1, i / 400) * Math.min(1, (x.length - i) / 2000);
+    }
+    return x;
+  };
+  const told = (x: Float32Array) => attacks(run(mix(1.2, [{ at: 0.4, x }]))).map((reports) => wrongNote(reports.at(-1)!)).filter((m) => m !== null);
+
+  it('are told when a string sounds, not when somebody talks', () => {
+    expect(told(pluck(57))).toEqual([57]);
+    expect(told(buzz(130, 110))).toEqual([]);
+    expect(told(buzz(110, 128))).toEqual([]);
+  });
+
+  it('are not told for a key of the computer', () => {
+    expect(told(click())).toEqual([]);
   });
 });
 

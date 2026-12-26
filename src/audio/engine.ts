@@ -16,6 +16,19 @@ export class MicError extends Error {
 /** Typical microphone delay, used until the player has done the "lock in" step. */
 const DEFAULT_INPUT_DELAY = 0.02;
 
+/** When less of the app's sound can be removed (dB), somebody talked or played during the sound check. */
+const QUIET_DB = 15;
+
+interface Microphone {
+  stream: MediaStream;
+  source: MediaStreamAudioSourceNode;
+  node: AudioWorkletNode;
+  worker: Worker;
+  checked?: (result: SoundCheck) => void;
+  checking?: Promise<SoundCheck>;
+  again?: () => void;
+}
+
 /** Owns the audio clock, everything that makes sound, and the microphone. */
 export class AudioEngine {
   readonly ctx: AudioContext;
@@ -36,14 +49,11 @@ export class AudioEngine {
   private roomChanged = false;
   /** Called when the microphone disappears, for example when it is unplugged. */
   onMicLost: () => void = () => {};
+  /** Called when the sound comes out somewhere else, for example after headphones were unplugged. */
+  onOutputChange: () => void = () => {};
+  private output = '';
   private readonly plucked = new Map<number, AudioBuffer>();
-  private mic: {
-    stream: MediaStream;
-    source: MediaStreamAudioSourceNode;
-    node: AudioWorkletNode;
-    worker: Worker;
-    checked?: (result: SoundCheck) => void;
-  } | null = null;
+  private mic: Microphone | null = null;
 
   constructor() {
     this.ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -80,7 +90,11 @@ export class AudioEngine {
     this.applyVolumes();
 
     // Plugging headphones in or out changes everything the microphone hears.
-    navigator.mediaDevices?.addEventListener?.('devicechange', () => this.forgetRoom());
+    navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
+      this.forgetRoom();
+      // Other devices come and go as well, such as the microphone of a phone nearby.
+      if ((await this.outputName()) !== this.output) this.onOutputChange();
+    });
 
     this.ticks = { plain: this.buffer(renderClick(this.ctx.sampleRate, false)), accent: this.buffer(renderClick(this.ctx.sampleRate, true)) };
   }
@@ -120,7 +134,6 @@ export class AudioEngine {
   /** Correct the timing after noticing that plucks arrive consistently `seconds` off. */
   adjustRoundTrip(seconds: number) {
     const total = Math.max(0, Math.min(0.6, this.roundTrip + seconds));
-    if (this.room?.leaks) this.room = { ...this.room, delay: total, output: this.outputDelay };
     saved.settings.roundTrip = { total, output: this.outputDelay };
     save();
   }
@@ -146,29 +159,54 @@ export class AudioEngine {
     return !this.room || this.roomChanged || Math.abs(this.room.output - this.outputDelay) > 0.03;
   }
 
+  /** The loudspeaker or headphones in use. Empty where the browser does not tell. */
+  private async outputName() {
+    const devices = (await navigator.mediaDevices?.enumerateDevices()) ?? [];
+    return devices.find((d) => d.kind === 'audiooutput' && d.deviceId === 'default')?.label ?? '';
+  }
+
+  /**
+   * Learns how the app's own sound comes back through the microphone. `again` is called when it was
+   * not quiet enough and is repeated.
+   */
+  async soundCheck(again?: () => void): Promise<SoundCheck> {
+    const { mic } = this;
+    if (!mic) throw new MicError('missing');
+    mic.again = again;
+    // Whoever asks meanwhile gets the same answer: a second brush sound would spoil the first.
+    return (mic.checking ??= this.learnRoom(mic).finally(() => delete mic.checking));
+  }
+
+  private async learnRoom(mic: Microphone): Promise<SoundCheck> {
+    const first = await this.listenToRoom(mic);
+    if (!first.leaks || first.removed > QUIET_DB) return first;
+    mic.again?.();
+    return this.listenToRoom(mic);
+  }
+
   /**
    * Plays a soft brush sound for a second and a half and learns how it comes back through
    * the microphone, so that it can be removed while the player is playing.
    */
-  async soundCheck(): Promise<SoundCheck> {
-    const { mic } = this;
-    if (!mic) throw new MicError('missing');
-    const tell = (phase: 'begin' | 'end') => mic.worker.postMessage({ type: 'check', phase, sent: Date.now() } satisfies ToWorker);
+  private async listenToRoom(mic: Microphone): Promise<SoundCheck> {
+    const tell = (message: ToWorker) => mic.worker.postMessage(message);
     const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
     const src = this.ctx.createBufferSource();
     src.buffer = this.buffer(renderSoundCheck(this.ctx.sampleRate));
     src.connect(this.master);
-    tell('begin');
+    // Leave some slack: browsers only estimate this.
+    tell({ type: 'check', phase: 'begin', outputDelay: Math.max(0, this.outputDelay - 0.06), sent: Date.now() });
     src.start(this.now + 0.05);
     await wait(2050 + this.outputDelay * 1000);
     const result = await new Promise<SoundCheck>((resolve, reject) => {
       mic.checked = resolve;
-      tell('end');
+      tell({ type: 'check', phase: 'end', sent: Date.now() });
       // The microphone may have been unplugged or replaced in the meantime.
       setTimeout(() => reject(new MicError('missing')), 5000);
     });
     this.room = { ...result, output: this.outputDelay };
     this.roomChanged = false;
+    this.output = await this.outputName();
     return result;
   }
 
@@ -188,10 +226,11 @@ export class AudioEngine {
       const name = e instanceof DOMException ? e.name : '';
       throw new MicError(name === 'NotAllowedError' ? 'denied' : name === 'NotFoundError' ? 'missing' : 'busy');
     }
+    await this.ctx.audioWorklet.addModule(`${import.meta.env.BASE_URL}capture-worklet.js`);
+
+    // No waiting from here on: of two that open at the same time, only the later one stays.
     this.closeMic();
     this.room = null;
-
-    await this.ctx.audioWorklet.addModule(`${import.meta.env.BASE_URL}capture-worklet.js`);
     const source = this.ctx.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(this.ctx, 'capture', {
       numberOfInputs: 2,
@@ -204,8 +243,6 @@ export class AudioEngine {
     const start: ToWorker = {
       type: 'start',
       sampleRate: this.ctx.sampleRate,
-      // Leave some slack: browsers only estimate this.
-      outputDelay: Math.max(0, this.outputDelay - 0.06),
       port: channel.port1,
     };
     worker.postMessage(start, [channel.port1]);
@@ -221,12 +258,6 @@ export class AudioEngine {
     this.master.connect(node, 0, 1);
     this.mic = { stream, source, node, worker };
     stream.getAudioTracks()[0]?.addEventListener('ended', () => this.onMicLost());
-
-    const used = stream.getAudioTracks()[0]?.getSettings().deviceId;
-    if (used && deviceId) {
-      saved.settings.micId = used;
-      save();
-    }
   }
 
   private closeMic() {
@@ -251,26 +282,30 @@ export class AudioEngine {
     const tape = make(this.tape);
     const music = make(this.music);
     const clicks = make(this.clicks);
+    const sources: AudioScheduledSourceNode[] = [];
     return {
-      pluck: (midi: number, at: number, seconds: number, level = 0.8) => this.pluck(guitar, midi, at, seconds, level),
+      pluck: (midi: number, at: number, seconds: number, level = 0.8) => sources.push(this.pluck(guitar, midi, at, seconds, level)),
       /** All strings of a chord, one shortly after the other. */
       strum: (midis: number[], at: number, seconds: number, up: boolean) =>
-        (up ? [...midis].reverse() : midis).forEach((m, i) => this.pluck(guitar, m, at + i * 0.013, seconds, 0.5)),
-      /** A stretch of a recording. */
-      recording: (buffer: AudioBuffer, at: number) => {
+        (up ? [...midis].reverse() : midis).forEach((m, i) => sources.push(this.pluck(guitar, m, at + i * 0.013, seconds, 0.5))),
+      /** A stretch of a recording, without its first `skip` seconds. */
+      recording: (buffer: AudioBuffer, at: number, skip = 0) => {
         const src = this.ctx.createBufferSource();
         src.buffer = buffer;
         const g = this.ctx.createGain();
-        g.gain.setValueAtTime(0, at);
-        g.gain.linearRampToValueAtTime(1, at + 0.04);
+        g.gain.setValueAtTime(0, at + skip);
+        g.gain.linearRampToValueAtTime(1, at + skip + 0.04);
         g.gain.setValueAtTime(1, at + buffer.duration - 0.6);
         g.gain.linearRampToValueAtTime(0, at + buffer.duration);
         src.connect(g).connect(tape);
-        src.start(at);
+        src.start(at + skip, skip);
+        sources.push(src);
       },
-      click: (at: number, accent: boolean) => this.click(clicks, at, accent),
-      band: (chords: ChordSpan[], start: number, secondsPerBeat: number, meter = 4, shuffle = false) => this.band(music, chords, start, secondsPerBeat, meter, shuffle),
+      click: (at: number, accent: boolean) => sources.push(this.click(clicks, at, accent)),
+      band: (chords: ChordSpan[], start: number, secondsPerBeat: number, meter = 4, shuffle = false, skip = 0) => sources.push(this.band(music, chords, start, secondsPerBeat, meter, shuffle, skip)),
       stop: () => {
+        // Cut off is not enough: a source that has not ended is never let go, nor is the recording in it.
+        for (const s of sources) s.stop(this.now + 0.3);
         for (const g of [guitar, music, clicks, tape]) {
           g.gain.setTargetAtTime(0, this.now, 0.03);
           setTimeout(() => g.disconnect(), 400);
@@ -293,6 +328,7 @@ export class AudioEngine {
     src.connect(g).connect(to);
     src.start(at);
     src.stop(at + seconds + 0.4);
+    return src;
   }
 
   private click(to: AudioNode, at: number, accent: boolean) {
@@ -300,9 +336,10 @@ export class AudioEngine {
     src.buffer = accent ? this.ticks.accent : this.ticks.plain;
     src.connect(to);
     src.start(at);
+    return src;
   }
 
-  private band(to: AudioNode, chords: ChordSpan[], start: number, secondsPerBeat: number, meter: number, shuffle: boolean) {
+  private band(to: AudioNode, chords: ChordSpan[], start: number, secondsPerBeat: number, meter: number, shuffle: boolean, skip: number) {
     const key = `${meter}|${shuffle}|${secondsPerBeat}|${chords.map((c) => `${c.chord}:${c.beats}`).join(' ')}`;
     let buffer = this.bands.get(key);
     if (!buffer) {
@@ -314,7 +351,8 @@ export class AudioEngine {
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
     src.connect(to);
-    src.start(start);
+    src.start(start + skip, skip);
+    return src;
   }
 
   /** A little chime for finishing a lesson. */
@@ -353,5 +391,3 @@ export class AudioEngine {
     return buffer;
   }
 }
-
-export type Track = ReturnType<AudioEngine['track']>;

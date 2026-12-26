@@ -8,7 +8,7 @@ import { completeLesson, saved } from '../progress';
 import type { Stage } from '../scene/stage';
 import { chordBox } from './chordbox';
 import { button, flames, h, s } from './dom';
-import { play, type Piece } from './play';
+import { NOT_QUIET, play, type Piece } from './play';
 import { besideCard, cardShift, clearPreview, showPreview } from './preview';
 import { isStrummed } from './strumlane';
 
@@ -21,6 +21,8 @@ type StepOf<K extends Step['kind']> = Extract<Step, { kind: K }>;
 const CARD_WIDTH = 500;
 /** Milliseconds. When the microphone takes longer, the browser is asking the player, who needs a card with a way out meanwhile. */
 const QUIET_WAIT = 1000;
+/** A little over a minute at a time: every click that waits costs the computer something. */
+const CLICKS = 90;
 
 const MIC_HELP = {
   denied: 'The browser blocked the microphone. Click the icon next to the address, allow the microphone for this page, then try again.',
@@ -83,14 +85,20 @@ export class LessonRunner {
       const go = await this.runStep(step);
       this.stage.guitar.show(null, saved.settings.lefty);
       this.stage.onFrame = () => 0;
+      this.audio.onMicLost = () => {};
       if (go === 'exit') return 'left';
       if (go === 'skip') this.skipped.add(this.index);
       if (go === 'next') this.skipped.delete(this.index);
       this.index = typeof go === 'number' ? go : Math.max(0, this.index + (go === 'back' ? -1 : 1));
     }
+    return this.light();
+  }
+
+  /** Lights the lantern for what was played so far. */
+  private light(): LessonOutcome {
     const graded = [...this.accuracies.values()];
-    // Flames are for playing: skipping through a lesson leaves its lantern as it was.
-    if (!graded.length && (steps.some((st) => st.kind === 'play') || this.skipped.size)) return 'skipped';
+    // Flames are for playing: skipping through a lesson, or hitting not a single note, leaves its lantern as it was.
+    if (graded.length ? !this.score : this.skipped.size || this.lesson.steps.some((st) => st.kind === 'play')) return 'skipped';
     const mean = graded.length ? graded.reduce((a, b) => a + b, 0) / graded.length : 1;
     const stars = graded.length ? Math.max(1, starsFor(mean)) : 3;
     completeLesson(this.lesson.id, stars, this.score);
@@ -98,7 +106,7 @@ export class LessonRunner {
   }
 
   private async runStep(step: Step): Promise<Go> {
-    if (step.kind !== 'info' && step.kind !== 'mic' && !(step.kind === 'play' && this.options.straight === 'listen')) {
+    if (step.kind === 'tune' || step.kind === 'sync') {
       const go = await this.getReady();
       if (go !== 'next') return go;
     }
@@ -116,27 +124,28 @@ export class LessonRunner {
     }
   }
 
-  /** Makes sure the microphone is on and the room is known. */
+  /** Makes sure the microphone is on and the room is known. Both may have changed since the last time. */
   private async getReady(): Promise<Go> {
-    if (!this.audio.micReady) {
+    const { audio } = this;
+    if (audio.micReady && !audio.needsSoundCheck) return 'next';
+    // On the screen before the microphone opens, so that a click meanwhile cannot start a second lesson.
+    const status = h('p', { role: 'status' });
+    const left = new Promise<Go>((resolve) => {
+      this.card('One quiet moment', ['Let the strings rest. I play a soft brush sound to learn how much of my own music your microphone picks up, so I can filter it out.'], [status], [], resolve);
+    });
+    if (!audio.micReady) {
       // The browser usually remembers the permission, so try quietly first.
-      const page = this.ui.firstElementChild;
-      const asked = this.audio.openMic();
-      await Promise.race([asked.catch(() => undefined), new Promise((done) => setTimeout(done, QUIET_WAIT))]);
-      // The player went elsewhere while the browser was asking, so nobody waits for this lesson any more.
-      if (!page?.isConnected) return new Promise(() => undefined);
-      if (!this.audio.micReady) {
+      const asked = audio.openMic();
+      const go = await Promise.race([left, asked.catch(() => undefined), new Promise<void>((done) => setTimeout(done, QUIET_WAIT))]);
+      if (go !== undefined) return go;
+      if (!audio.micReady) {
         const go = await this.mic({ kind: 'mic', title: 'Turn on the microphone', text: ['I need to hear your guitar for this part.'] }, asked);
-        if (go !== 'next') return go;
+        return go === 'next' ? this.getReady() : go;
       }
     }
-    if (this.audio.needsSoundCheck) {
-      return new Promise((resolve) => {
-        this.card('One quiet moment', ['Let the strings rest. I play a soft brush sound to learn how much of my own music your microphone picks up, so I can filter it out.'], [], [], resolve);
-        void this.audio.soundCheck().then(() => resolve('next'), () => resolve('next'));
-      });
-    }
-    return 'next';
+    const go = await Promise.race([left, audio.soundCheck(() => (status.textContent = NOT_QUIET)).then(() => undefined, () => undefined)]);
+    if (go !== undefined) return go;
+    return audio.micReady ? 'next' : this.getReady();
   }
 
   /** The brown park sign every step is written on. */
@@ -259,13 +268,15 @@ export class LessonRunner {
       };
       const listen = async () => {
         if (closed) return;
+        // Coming back to this step asks for the microphone again.
+        this.audio.onMicLost = () => finish(this.index);
         turnOn.hidden = true;
         next.hidden = false;
         panel.hidden = false;
         panel.scrollIntoView();
         if (this.audio.needsSoundCheck) {
           status.textContent = 'One quiet moment. I am checking how much of my own sound you hear.';
-          await this.audio.soundCheck().catch(() => undefined);
+          await this.audio.soundCheck(() => (status.textContent = NOT_QUIET)).catch(() => undefined);
           if (closed) return;
         }
         status.textContent = `${this.audio.onSpeakers ? 'I can hear myself through your speakers, so I filter that out. ' : ''}Now pluck any string four times, slowly.`;
@@ -311,6 +322,8 @@ export class LessonRunner {
       let muteUntil = 0;
       let recent: number[] = [];
       const done = new Set<StringNo>();
+      /** The string finished last. It rings on while the next one is due. */
+      let ringing: StringNo | null = null;
 
       const needle = s('g', { class: 'needle' }, s('path', { d: 'M150 34 L156 128 L150 134 L144 128 Z' }));
       const ticks = Array.from({ length: 21 }, (_, i) => {
@@ -354,7 +367,7 @@ export class LessonRunner {
       const onFrame = (f: PitchFrame) => {
         const dt = lastTime ? Math.min(0.1, f.time - lastTime) : 0;
         lastTime = f.time;
-        if (f.time < muteUntil || done.has(target)) return;
+        if (f.time < muteUntil) return;
         if (f.freq === null || f.clarity < 0.85 || f.level < -75) {
           recent = [];
           dial.classList.remove('live', 'good');
@@ -366,12 +379,15 @@ export class LessonRunner {
         recent = [...recent.slice(-6), off];
         if (recent.length < 4) return;
         const cents = [...recent].sort((a, b) => a - b)[recent.length >> 1]!;
+        const sounds = (n: StringNo) => Math.abs(cents / 100 + OPEN_MIDI[target] - OPEN_MIDI[n]) < 0.7;
+        if (ringing && ringing !== target && sounds(ringing)) return;
 
         const good = Math.abs(cents) <= 8;
         held = good ? held + dt / 0.9 : Math.max(0, held - dt * 1.5);
         setNeedle(cents);
-        if (held >= 1) {
+        if (held >= 1 && !done.has(target)) {
           done.add(target);
+          ringing = target;
           this.stage.world.heat = 0.35 + done.size * 0.11;
           const left = STRING_NUMBERS.find((n) => !done.has(n));
           if (left) {
@@ -381,15 +397,15 @@ export class LessonRunner {
           } else {
             choose(target);
             status.textContent = 'All six strings are in tune.';
-            next.disabled = false;
             next.textContent = 'Next';
+            next.classList.replace('plain', 'primary');
             next.focus();
           }
           return;
         }
-        if (good) status.textContent = 'Right there. Let it ring.';
+        if (good) status.textContent = !done.has(target) ? 'Right there. Let it ring.' : done.size === 6 ? 'All six strings are in tune.' : `String ${target} is in tune.`;
         else if (Math.abs(cents) > 250) {
-          const other = STRING_NUMBERS.find((n) => n !== target && Math.abs(cents / 100 + OPEN_MIDI[target] - OPEN_MIDI[n]) < 0.7);
+          const other = STRING_NUMBERS.find((n) => n !== target && sounds(n));
           status.textContent = other
             ? `That sounds like string ${other}. Look for string ${target}.`
             : cents < 0
@@ -408,14 +424,11 @@ export class LessonRunner {
         muteUntil = this.audio.now + 2.4;
         track.pluck(OPEN_MIDI[target], this.audio.now + 0.02, 2, 0.9);
       });
-      const next = button('Skip', () => finish(done.size === 6 ? 'next' : 'skip'), 'primary');
-      const nextIsSkip = () => next.classList.toggle('primary', done.size === 6);
+      const next = button('Skip', () => finish(done.size === 6 ? 'next' : 'skip'));
       this.card(step.title, step.text, [row, dial, status], [...this.back(finish), hear, next], finish);
       choose(6);
-      nextIsSkip();
-      const observer = new MutationObserver(nextIsSkip);
-      observer.observe(next, { childList: true });
       this.audio.frames.add(onFrame);
+      this.audio.onMicLost = () => finish(this.index);
     });
   }
 
@@ -450,7 +463,7 @@ export class LessonRunner {
         delays = [];
         running = true;
         first = this.audio.now + 0.6;
-        for (let i = 0; i < 90; i++) track.click(first + i * period, i % 4 === 0);
+        for (let i = 0; i < CLICKS; i++) track.click(first + i * period, i % 4 === 0);
         start.hidden = true;
         status.textContent = 'Pluck string 2, open, with every click.';
         listenForSilence();
@@ -496,6 +509,7 @@ export class LessonRunner {
         done(`Locked in. Your setup adds ${Math.round(this.audio.roundTrip * 1000)} ms of delay, and I now correct for it.`);
       };
       const beat = () => {
+        if (running && this.audio.now > first + CLICKS * period) begin();
         if (running) {
           const phase = (this.audio.now - this.audio.outputDelay - first) / period;
           const k = phase < 0 ? 1 : phase % 1;
@@ -518,6 +532,7 @@ export class LessonRunner {
       this.stage.onFrame = beat;
       this.stage.guitar.show({ focus: 'strings', strings: [2] }, saved.settings.lefty);
       this.audio.plucks.add(onPluck);
+      this.audio.onMicLost = () => finish(this.index);
     });
   }
 
@@ -551,6 +566,11 @@ export class LessonRunner {
 
       const demo = choice === 'listen';
       const piece = step.make ? await step.make(speed) : pieceOf(step);
+      if (!demo) {
+        const go = await this.getReady();
+        if (go === 'back') continue;
+        if (go !== 'next') return go;
+      }
       const outcome = await play(this.ui, this.stage, this.audio, piece, { speed, demo });
       if (outcome === 'restart') {
         auto = true;
@@ -567,6 +587,8 @@ export class LessonRunner {
         this.accuracies.set(this.index, Math.max(best, outcome.accuracy));
         this.score = Math.max(this.score, outcome.score);
       }
+      // At once, because one can also leave from the last result.
+      if (this.index === this.lesson.steps.length - 1) this.light();
       const after = await this.stepResult(step, outcome, speed, isStrummed(piece.chart.notes));
       if (after === 'next' || after === 'exit' || typeof after === 'number') return after;
       if (after === 'slower') speed = slower(speed, step.speeds);
