@@ -2,7 +2,7 @@ import type { Harmony } from './chords';
 import type { LyricLine } from './lyrics';
 import type { TuneNote } from './melody';
 import type { Rhythm } from './rhythm';
-import { PRESETS, stroke, unhurried, type Strumming } from './strumming';
+import { PRESETS, slotsPerBeat, stroke, unhurried, type Strumming } from './strumming';
 
 /** A recording the player brought along, and everything worked out from it. */
 export interface Song {
@@ -33,19 +33,34 @@ export interface Song {
   originalLyrics?: LyricLine[];
   /** Which edition of the analysis made this. */
   version?: number;
+  /** When it was listened to. Changes with every new analysis. */
+  heardAt?: number;
 }
 
 /** Goes up when the analysis hears songs better than before, so that older ones can be heard again. */
-export const ANALYSIS = 3;
+export const ANALYSIS = 4;
 
-/** Version 2 heard just as well, it only wrote slow patterns for a hand twice as fast. Rewriting them keeps what the player corrected. */
+/** Since version 2 only strumming is heard better. That can be heard again on the beats as they are, with everything the player corrected. */
+export const lacksOnlyStrumming = (song: Song) => (song.version ?? 1) >= 2;
+
+/** Brings a stored song as far as that goes without listening to it again. */
 export function upToDate(song: Song): Song {
-  if (song.version !== 2) return song;
+  if (!lacksOnlyStrumming(song)) return song;
+  // Version 2 wrote slow patterns for a hand twice as fast, and version 4 knows more patterns for fast songs.
   const bar = song.heardStrum;
-  return { ...song, version: 3, ...(bar?.length === 4 * song.meter ? { heardStrum: unhurried(bar) } : {}) };
+  const heardStrum = song.version === 2 && bar?.length === 4 * song.meter ? unhurried(bar) : bar;
+  return { ...song, heardStrum, version: slotsPerBeat(song.bpm) === 4 ? ANALYSIS : Math.max(3, song.version!) };
 }
 
-export const strumOf = (song: Song): Strumming => song.strum ?? song.heardStrum ?? PRESETS[song.meter][0]!.bar;
+/** A song with another analysis. Everything else in it is what the player chose and wrote, and stays. */
+export function reheard(song: Song, { seconds, bpm, beats, meter, downbeat, chords, tune, clarity, heardStrum, version, heardAt }: Song): Song {
+  return { ...(song.meter === meter ? song : setMeter(song, meter)), seconds, bpm, beats, meter, downbeat, chords, tune, clarity, heardStrum, version, heardAt };
+}
+
+/** The first stroke of a bar carries the new chord, so it is played even where the recording has none. */
+const opened = (bar: Strumming): Strumming => stroke(0) + bar.slice(1);
+export const heardStrumOf = (song: Song) => song.heardStrum && opened(song.heardStrum);
+export const strumOf = (song: Song): Strumming => opened(song.strum ?? song.heardStrum ?? PRESETS[song.meter][0]!.bar);
 
 export function makeSong(title: string, seconds: number, rhythm: Rhythm, harmony: Harmony, tune: TuneNote[], clarity: number, heardStrum: Strumming): Song {
   const chords = new Array<string>(rhythm.beats.length).fill('');
@@ -65,6 +80,7 @@ export function makeSong(title: string, seconds: number, rhythm: Rhythm, harmony
     capo: null,
     heardStrum,
     version: ANALYSIS,
+    heardAt: Date.now(),
   };
 }
 
@@ -97,7 +113,7 @@ export function barsOf(song: Song): Bar[] {
 
 // --- corrections by the player ------------------------------------------------
 
-const directed = (slots: boolean[]): Strumming => slots.map((on, k) => (on || k === 0 ? stroke(k) : '.')).join('');
+const directed = (slots: boolean[]): Strumming => slots.map((on, k) => (on ? stroke(k) : '.')).join('');
 
 /** Changes both the heard and the chosen strumming. */
 function restrum(song: Song, change: (slots: boolean[]) => boolean[]): Pick<Song, 'heardStrum' | 'strum'> {
@@ -148,7 +164,7 @@ export const setMeter = (song: Song, meter: 3 | 4): Song => ({
 
 /** Puts another chord on some beats, or everywhere the old one was heard. */
 export function changeChord(song: Song, from: number, count: number, name: string, everywhere = false): Song {
-  const old = song.chords[Math.max(0, from)];
+  const old = song.chords[from] ?? '';
   const chords = song.chords.map((c, i) => ((i >= from && i < from + count) || (everywhere && c === old) ? name : c));
   return { ...song, chords };
 }

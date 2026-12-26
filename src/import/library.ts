@@ -3,7 +3,7 @@ import { syncedLyrics } from './findlyrics';
 import type { VideoSong } from './youtube';
 import type { FromImporter, ToImporter } from './import.worker';
 import { MODEL_RATE } from './rates';
-import { upToDate, type Song } from './song';
+import { ANALYSIS, reheard, upToDate, type Song } from './song';
 
 /**
  * The player's own songs. Everything stays in this browser: files are read, analysed and stored
@@ -22,12 +22,21 @@ export class ImportError extends Error {
 let opened: Promise<IDBDatabase> | null = null;
 function database() {
   opened ??= new Promise<IDBDatabase>((resolve, reject) => {
-    const ask = indexedDB.open(DATABASE, 1);
+    let ask: IDBOpenDBRequest;
+    try {
+      ask = indexedDB.open(DATABASE, 1);
+    } catch {
+      return reject(new ImportError('storage')); // Some browsers throw at once when they may not keep anything.
+    }
     ask.onupgradeneeded = () => {
       ask.result.createObjectStore('songs', { keyPath: 'id' });
       ask.result.createObjectStore('files');
     };
-    ask.onsuccess = () => resolve(ask.result);
+    ask.onsuccess = () => {
+      // The browser may close it, for example when the site data is cleared.
+      ask.result.onclose = () => (opened = null);
+      resolve(ask.result);
+    };
     ask.onerror = () => reject(new ImportError('storage'));
   });
   opened.catch(() => (opened = null));
@@ -44,15 +53,37 @@ async function inStores<T>(mode: IDBTransactionMode, work: (songs: IDBObjectStor
   });
 }
 
+/** A stored song as far as it can be brought up to date. A link without a recording stays as it is. */
+const current = <T extends Song | VideoSong>(entry: T) => ('beats' in entry ? upToDate(entry) : entry) as T;
+
 export async function listSongs() {
   const entries = await inStores('readonly', (songs) => songs.getAll()) as (Song | VideoSong)[];
-  return entries.map((song) => 'beats' in song ? upToDate(song) : song).sort((a, b) => b.added - a.added);
+  return entries.map(current).sort((a, b) => b.added - a.added);
 }
 
-export const saveSong = (song: Song | VideoSong) => inStores('readwrite', (songs) => songs.put(song));
+/** Changes a song as it is stored now, and resolves with the result. One that was deleted in the meantime stays deleted. */
+async function change<T extends Song | VideoSong>(id: string, edit: (now: T) => T): Promise<T | undefined> {
+  let next: T | undefined;
+  await inStores('readwrite', (songs) => {
+    const there = songs.get(id);
+    there.onsuccess = () => there.result && songs.put((next = edit(current(there.result))));
+    return there;
+  });
+  return next;
+}
+
+/** Saves the player's changes. If the song was listened to again in the meantime, the newer analysis stays and comes back. */
+export const saveSong = <T extends Song | VideoSong>(song: T) =>
+  change<T>(song.id, (now) => ('beats' in song && 'beats' in now && now.heardAt !== song.heardAt ? (reheard(song, now) as Song & T) : song));
 // Re-adding a link must never overwrite an attached recording or its corrections.
 export const addVideo = (video: VideoSong) => inStores('readwrite', (songs) => songs.add(video));
-export const loadFile = (id: string) => inStores('readonly', (_, files) => files.get(id)) as Promise<Blob | undefined>;
+
+/** Files are kept as plain bytes, because private windows of Safari cannot store a file. Older songs still have a file. */
+export async function loadFile(id: string): Promise<Blob> {
+  const kept = (await inStores('readonly', (_, files) => files.get(id))) as ArrayBuffer | Blob | undefined;
+  if (!kept) throw new ImportError('storage');
+  return new Blob([kept]);
+}
 export const deleteSong = (id: string) =>
   inStores('readwrite', (songs, files) => {
     songs.delete(id);
@@ -103,7 +134,8 @@ const titleOf = (name: string) =>
     .replace(/^\d+\s*[-.]\s*/, '')
     .trim() || 'Untitled song';
 
-async function analyse(ctx: BaseAudioContext, file: Blob, title: string, progress: (part: number) => void): Promise<Song> {
+/** The sound of a file as the analysis wants it. */
+async function read(ctx: BaseAudioContext, file: Blob) {
   let audio: AudioBuffer;
   try {
     audio = await ctx.decodeAudioData(await file.arrayBuffer());
@@ -117,9 +149,13 @@ async function analyse(ctx: BaseAudioContext, file: Blob, title: string, progres
   src.buffer = audio;
   src.connect(offline.destination);
   src.start();
-  const mono = (await offline.startRendering()).getChannelData(0);
+  return { seconds: audio.duration, mono: (await offline.startRendering()).getChannelData(0) };
+}
+
+async function analyse(ctx: BaseAudioContext, file: Blob, title: string, progress: (part: number) => void): Promise<Song> {
+  const { seconds, mono } = await read(ctx, file);
   const modelUrl = new URL(`${import.meta.env.BASE_URL}basic-pitch/model.json`, location.href).href;
-  const answer = await ask({ type: 'analyse', title, seconds: audio.duration, mono, modelUrl }, [mono.buffer], progress);
+  const answer = await ask({ type: 'analyse', title, seconds, mono, modelUrl }, [mono.buffer], progress);
   if (answer.type !== 'song') throw new ImportError('failed');
   return answer.song;
 }
@@ -135,22 +171,28 @@ export async function addSong(ctx: BaseAudioContext, file: File, progress: (part
     const lines = await syncedLyrics(song.title, song.seconds);
     if (lines) Object.assign(song, await alignImport(file, lines, sync.signal, sync.progress));
   }
+  const bytes = await file.arrayBuffer();
   await inStores('readwrite', (songs, files) => {
     if (video) songs.delete(video.id);
-    files.put(file, song.id);
+    files.put(bytes, song.id);
     return songs.put(song);
   });
   return song;
 }
 
-/** Works everything out afresh. Title, capo and words stay; corrected chords and beats do not. */
-export async function hearAgain(ctx: BaseAudioContext, song: Song, progress: (part: number) => void): Promise<Song> {
-  const file = await loadFile(song.id);
-  if (!file) throw new ImportError('storage');
-  const { id, title, added, capo, lyrics } = song;
-  const fresh: Song = { ...(await analyse(ctx, file, title, progress)), id, title, added, capo, videoId: song.videoId, originalLyrics: song.originalLyrics, ...(lyrics ? { lyrics } : {}) };
-  await saveSong(fresh);
-  return fresh;
+/** Works everything out afresh. Title, capo, chosen strumming and words stay, also those changed meanwhile; corrected chords and beats do not. */
+export async function hearAgain(ctx: BaseAudioContext, song: Song, progress: (part: number) => void) {
+  const heard = await analyse(ctx, await loadFile(song.id), song.title, progress);
+  return change<Song>(song.id, (now) => reheard(now, heard));
+}
+
+/** Works out only the strumming afresh, on the beats and bars as the player left them. */
+export async function hearStrumming(ctx: BaseAudioContext, song: Song) {
+  const { mono } = await read(ctx, await loadFile(song.id));
+  const { bpm, beats, meter, downbeat } = song;
+  const answer = await ask({ type: 'strumming', mono, rhythm: { bpm, beats, meter, downbeat } }, [mono.buffer]);
+  if (answer.type !== 'strummed') throw new ImportError('failed');
+  return change<Song>(song.id, (now) => ({ ...now, heardStrum: answer.bar, version: ANALYSIS, heardAt: Date.now() }));
 }
 
 let decoded: { id: string; audio: AudioBuffer } | null = null;
@@ -161,9 +203,7 @@ export async function recordingOf(ctx: BaseAudioContext, song: Song, start: numb
   const key = [song.id, start.toFixed(3), end.toFixed(3), speed].join();
   if (slice?.key === key) return slice.buffer;
   if (decoded?.id !== song.id) {
-    const file = await loadFile(song.id);
-    if (!file) throw new ImportError('storage');
-    decoded = { id: song.id, audio: await ctx.decodeAudioData(await file.arrayBuffer()) };
+    decoded = { id: song.id, audio: await ctx.decodeAudioData(await (await loadFile(song.id)).arrayBuffer()) };
   }
   const { audio } = decoded;
   const rate = audio.sampleRate;

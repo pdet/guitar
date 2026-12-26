@@ -1,6 +1,6 @@
 import * as tf from '@tensorflow/tfjs-core';
 import { loadGraphModel } from '@tensorflow/tfjs-converter';
-import '@tensorflow/tfjs-backend-webgl';
+import { MathBackendWebGL } from '@tensorflow/tfjs-backend-webgl';
 import '@tensorflow/tfjs-backend-cpu';
 import { FPS, HOP, MODEL_RATE } from './rates';
 
@@ -27,9 +27,19 @@ export interface Roll {
   struck: Float32Array;
 }
 
+/**
+ * Without the graphics card the model answers zeros, or never. An error thrown by an event ends the
+ * whole worker (see library.ts), so that the next song gets a new one.
+ */
+const cardLost = () => {
+  throw new Error('The browser lost the graphics card.');
+};
+
 export async function transcribe(audio: Float32Array, modelUrl: string, onProgress: (part: number) => void): Promise<Roll> {
   if (!(await tf.setBackend('webgl').catch(() => false))) await tf.setBackend('cpu');
   await tf.ready();
+  const backend = tf.backend();
+  if (backend instanceof MathBackendWebGL) backend.getGPGPUContext().gl.canvas.addEventListener('webglcontextlost', cardLost);
   const model = await loadGraphModel(modelUrl);
   const frames = Math.ceil(audio.length / HOP);
   const sounding = new Float32Array(frames * KEYS);

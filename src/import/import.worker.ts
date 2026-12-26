@@ -1,18 +1,20 @@
 import { chordChanges, findChords } from './chords';
 import { findMelody } from './melody';
 import { FPS, KEYS, LOWEST_KEY, transcribe } from './model';
-import { attackCurve, findRhythm } from './rhythm';
+import { attackCurve, findRhythm, type Rhythm } from './rhythm';
 import { makeSong, type Song } from './song';
 import { stretch } from './stretch';
-import { findStrumming } from './strumming';
+import { findStrumming, type Strumming } from './strumming';
 
 export type ToImporter =
   | { type: 'analyse'; id: number; title: string; seconds: number; mono: Float32Array; modelUrl: string }
+  | { type: 'strumming'; id: number; mono: Float32Array; rhythm: Rhythm }
   | { type: 'stretch'; id: number; channels: Float32Array[]; rate: number; speed: number };
 
 export type FromImporter =
   | { type: 'progress'; id: number; part: number }
   | { type: 'song'; id: number; song: Song }
+  | { type: 'strummed'; id: number; bar: Strumming }
   | { type: 'stretched'; id: number; channels: Float32Array[] }
   | { type: 'failed'; id: number; reason: string };
 
@@ -26,6 +28,7 @@ self.onmessage = async (e: MessageEvent<ToImporter>) => {
       post.postMessage({ type: 'stretched', id: m.id, channels }, channels.map((c) => c.buffer as ArrayBuffer));
       return;
     }
+    if (m.type === 'strumming') return post.postMessage({ type: 'strummed', id: m.id, bar: findStrumming(attackCurve(m.mono), m.rhythm) });
     const roll = await transcribe(m.mono, m.modelUrl, (part) => post.postMessage({ type: 'progress', id: m.id, part }));
     const attacks = attackCurve(m.mono);
     const rhythm = findRhythm(attacks, chordChanges(roll));

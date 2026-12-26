@@ -128,8 +128,9 @@ h2:focus, .card:focus { outline: none; }
 .bars small { position: absolute; left: 0.4rem; top: 0.2rem; font-size: 0.78rem; color: var(--cream-dim); }
 .bars b { font-size: 1.12rem; }
 .bars .outside { opacity: 0.4; }
-.again { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.9rem; padding: 0.7rem 0.9rem; border-radius: 12px; background: rgb(30 16 8 / 0.5); }
+.again { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.3rem 1rem; margin-bottom: 0.9rem; padding: 0.7rem 0.9rem; border-radius: 12px; background: rgb(30 16 8 / 0.5); }
 .again[hidden], .pattern[hidden] { display: none; }
+.again p { flex: 1 1 14rem; }
 .again .btn { flex: none; }
 .pattern { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.7rem 1.2rem; margin-top: 0.9rem; }
 .pattern-side { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.6rem; }
@@ -157,6 +158,7 @@ h2:focus, .card:focus { outline: none; }
 .tap-old { color: var(--cream-dim); min-height: 1.5em; }
 .tap .btn[hidden] { display: none; }
 .tap-main .btn { width: 100%; font-size: 1.15rem; padding: 0.8em; }
+.song [inert] { opacity: 0.5; }
 .song details { margin-top: 0.8rem; }
 .song summary { cursor: pointer; color: var(--cream-dim); }
 .fixes { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; }

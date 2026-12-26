@@ -3,12 +3,12 @@ import { linkDialog, videoDialog, watchVideo } from './youtube';
 import type { AudioEngine } from '../audio/engine';
 import type { Lesson } from '../course/module1';
 import { arrange, bestCapo, strumChart, type Level, type Part, type Section } from '../import/arrange';
-import { addSong, deleteSong, hearAgain, ImportError, listSongs, recordingOf, saveSong, type ImportProblem } from '../import/library';
+import { addSong, deleteSong, hearAgain, hearStrumming, ImportError, listSongs, recordingOf, saveSong, type ImportProblem } from '../import/library';
 import { timeLyrics } from '../import/lyrics';
-import { ANALYSIS, barsOf, changeChord, doubleTempo, halveTempo, setMeter, shiftBars, strumOf, type Bar, type Song } from '../import/song';
+import { ANALYSIS, barsOf, changeChord, doubleTempo, halveTempo, heardStrumOf, lacksOnlyStrumming, setMeter, shiftBars, strumOf, type Bar, type Song } from '../import/song';
 import { PRESETS, stroke } from '../import/strumming';
 import { shiftChord } from '../music';
-import { saved } from '../progress';
+import { save, saved } from '../progress';
 import type { Stage } from '../scene/stage';
 import { keepFocus } from './focus';
 import { button, flames, h } from './dom';
@@ -47,13 +47,23 @@ interface Choice {
   section: Section | null;
 }
 
+/** A stored song being listened to once more. */
+interface Hearing {
+  part: number;
+  show?(): void;
+  /** The song as it is stored afterwards, or nothing if it was deleted meanwhile. */
+  done: Promise<Song | undefined>;
+}
+
 /** The player's own recordings: adding, correcting and playing them. */
 export class SongBook {
   /** Files being listened to or refused. Kept here so that leaving the screen does not stop them. */
-  private readonly work: { name: string; part: number; videoId?: string; sync?: AbortController; problem?: string }[] = [];
+  private readonly work: { name: string; part: number; videoId?: string; sync?: AbortController; problem?: string; show?(): void }[] = [];
   private queue: Promise<unknown> = Promise.resolve();
   private searchLocalLyrics = false;
   private readonly choices = new Map<string, Choice>();
+  /** By song. Kept here as well, because the page of the song may be left and opened again meanwhile. */
+  private readonly hearing = new Map<string, Hearing>();
   private refresh: () => void = () => undefined;
 
   constructor(
@@ -62,23 +72,28 @@ export class SongBook {
     private readonly audio: AudioEngine,
     /** Back to the list. */
     private readonly leave: () => void,
-  ) {}
+  ) {
+    // Files still to be listened to are gone after a reload, so the browser asks first.
+    addEventListener('beforeunload', (e) => this.work.some((job) => !job.problem) && e.preventDefault());
+  }
 
   add(files: Iterable<File>, video?: VideoSong, findWords = this.searchLocalLyrics) {
     for (const file of files) {
       const job: SongBook['work'][number] = { name: video?.title ?? file.name, part: 0, videoId: video?.videoId };
       this.work.push(job);
       this.queue = this.queue.then(async () => {
+        if (!this.work.includes(job)) return;
         try {
           const controller = new AbortController();
           await addSong(this.audio.ctx, file, (part) => {
             job.part = part;
-            this.refresh();
+            job.show?.();
           }, video, findWords ? {
             signal: controller.signal,
             progress: (part) => {
-              job.sync = controller;
               job.part = part;
+              if (job.sync) return job.show?.();
+              job.sync = controller;
               this.refresh();
             },
           } : undefined);
@@ -91,6 +106,25 @@ export class SongBook {
       });
     }
     this.refresh();
+  }
+
+  /** Listens to a stored song once more: to all of it, or only to its strumming. */
+  private hear(song: Song, all: boolean): Hearing {
+    const { ctx } = this.audio;
+    const job: Hearing = { part: 0, done: all ? hearAgain(ctx, song, (part) => {
+      job.part = part;
+      job.show?.();
+    }) : hearStrumming(ctx, song) };
+    this.hearing.set(song.id, job);
+    const over = () => {
+      this.hearing.delete(song.id);
+      this.refresh();
+    };
+    job.done.then(over, (e) => {
+      if (!(e instanceof ImportError)) console.error('Song import:', e);
+      over();
+    });
+    return job;
   }
 
   /** The list, for the sign on the trail. */
@@ -106,23 +140,26 @@ export class SongBook {
     const add = button('Add audio', () => picker.click(), 'primary');
     const draw = async () => {
       const songs = await listSongs().catch(() => []);
-      const busy = this.work.map((job) =>
-        h(
-          'li',
-          { class: 'working' },
-          h('b', {}, job.name),
-          job.problem
-            ? h('span', { class: 'problem' }, job.problem, ' ', h('button', { class: 'link', type: 'button', on: { click: () => {
-                this.work.splice(this.work.indexOf(job), 1);
-                void draw();
-              } } }, 'Dismiss'))
-            : job.sync
-              ? h('span', {}, `Syncing lyrics to vocals, ${Math.round(job.part * 100)}% `,
-                  h('button', { type: 'button', class: 'link', on: { click: () => job.sync?.abort() } }, 'Skip sync'))
-              : h('span', {}, job.part ? `Listening for notes, ${Math.round(job.part * 100)}%` : 'Getting ready. The first song takes a little longer.'),
-          job.problem ? null : h('div', { class: 'meter' }, h('i', { style: `width:${Math.max(3, job.part * 100)}%` })),
-        ),
-      );
+      const now = this.work.find((job) => !job.problem);
+      const busy = this.work.map((job) => {
+        const text = h('span', { class: job.problem ? 'problem' : '' });
+        if (job === now) {
+          const bar = h('i');
+          // While I listen only these two change. Rows drawn anew would swallow the clicks on them.
+          job.show = () => {
+            text.textContent = job.sync ? `Syncing lyrics to vocals, ${Math.round(job.part * 100)}%` : job.part ? `Listening for notes, ${Math.round(job.part * 100)}%` : 'Getting ready. The first song takes a little longer.';
+            bar.style.width = `${Math.max(3, job.part * 100)}%`;
+          };
+          job.show();
+          const skip = job.sync && [' ', h('button', { class: 'link', type: 'button', on: { click: () => job.sync!.abort() } }, 'Skip sync')];
+          return h('li', { class: 'working' }, h('b', {}, job.name), h('span', {}, text, ...(skip ?? [])), h('div', { class: 'meter' }, bar));
+        }
+        text.append(job.problem ?? 'Waiting.', ' ', h('button', { class: 'link', type: 'button', on: { click: () => {
+          this.work.splice(this.work.indexOf(job), 1);
+          void draw();
+        } } }, job.problem ? 'Dismiss' : 'Remove'));
+        return h('li', { class: 'working' }, h('b', {}, job.name), text);
+      });
       const attaching = new Set(this.work.filter((job) => !job.problem).map((job) => job.videoId));
       const rows = songs.filter((song) => !song.videoId || !attaching.has(song.videoId)).map((song) => {
         const open = () => 'beats' in song ? this.open(song) : videoDialog(song, this.refresh, (file, lyrics) => this.add([file], song, lyrics));
@@ -177,10 +214,29 @@ export class SongBook {
     const wordsTitle = h('summary');
     const words = h('div', { class: 'words' });
     const levelOf = () => (choice.part === 'chords' ? choice.strums : choice.level);
+    let nothing = false;
+    /** Play or Listen was pressed, and the recording is on its way. */
+    let fetching = false;
+
+    /** Nothing is changed or started a second time while the recording is fetched, and no chords or beats while I work them out. */
+    const hold = () => {
+      const hearing = this.hearing.has(song.id);
+      for (const el of [again, options, pattern, lyrics, beats, grid]) el.inert = fetching || (hearing && [pattern, beats, grid].includes(el));
+      play.disabled = listen.disabled = nothing || fetching || hearing;
+    };
 
     const keep = (next: Song) => {
       song = next;
-      void saveSong(song).catch(() => (note.textContent = PROBLEM.storage));
+      saveSong(next).then(
+        (now) => {
+          if (!now || now === next) return;
+          // Listened to again in another tab.
+          song = now;
+          offer();
+          draw();
+        },
+        () => (note.textContent = PROBLEM.storage),
+      );
     };
     const update = (next: Song) => {
       keep(next);
@@ -213,7 +269,7 @@ export class SongBook {
       reached = Math.min(reached, bars.length - 1);
       const capo = choice.part === 'chords' ? (song.capo ?? bestCapo(song)) : 0;
       const arrangement = arrange(song, choice.part, levelOf(), choice.section ?? undefined);
-      const nothing = arrangement.chart.notes.length === 0;
+      nothing = arrangement.chart.notes.length === 0;
 
       const parts: [string, string][] = [['', 'Whole song']];
       for (let b = 0; b < bars.length; b += BARS_PER_PART) parts.push([String(b), `Bars ${b + 1} to ${Math.min(bars.length, b + BARS_PER_PART)}`]);
@@ -240,7 +296,7 @@ export class SongBook {
           : choice.part === 'chords'
             ? `${capo ? `Put a capo on fret ${capo}. ` : ''}This is what I heard. Select a bar to change its chord.`
             : 'This is the tune as I heard it, moved to where your hand already is.';
-      play.disabled = listen.disabled = nothing;
+      hold();
 
       const scroll = body.scrollTop;
       drawPattern();
@@ -261,7 +317,7 @@ export class SongBook {
         ...(song.bpm > 80 ? [button('Beats are too fast', () => update(halveTempo(song)))] : []),
         button('Start bars a beat later', () => update(shiftBars(song))),
         button(`Count ${song.meter === 4 ? 3 : 4} beats per bar`, () => update(setMeter(song, song.meter === 4 ? 3 : 4))),
-        button('Work it all out again', () => void listenAgain()),
+        button('Work it all out again', ask),
       );
       besideCard(() => {
         if (innerWidth > 1000) return showPreview(this.ui, stage, arrangement.chart.notes.slice(0, 60), { meter: song.meter, pulses: arrangement.pulses }, 620);
@@ -275,12 +331,13 @@ export class SongBook {
       pattern.hidden = choice.part !== 'chords' || choice.strums !== 'full';
       if (pattern.hidden) return;
       const bar = strumOf(song);
-      const known = PRESETS[song.meter].filter((p) => p.bar !== song.heardStrum);
-      const own = bar !== song.heardStrum && !known.some((p) => p.bar === bar);
-      const menu: [string, string][] = [...(song.heardStrum ? [[song.heardStrum, 'As in the recording'] as [string, string]] : []), ...known.map((p): [string, string] => [p.bar, p.name]), ...(own ? [[bar, 'Your own'] as [string, string]] : [])];
+      const heard = heardStrumOf(song);
+      const known = PRESETS[song.meter].filter((p) => p.bar !== heard);
+      const own = bar !== heard && !known.some((p) => p.bar === bar);
+      const menu: [string, string][] = [...(heard ? [[heard, 'As in the recording'] as [string, string]] : []), ...known.map((p): [string, string] => [p.bar, p.name]), ...(own ? [[bar, 'Your own'] as [string, string]] : [])];
       pattern.replaceChildren(
         strumRow(bar, song.meter, (slot) => update({ ...song, strum: [...bar].map((c, k) => (k === slot ? (c === '.' ? stroke(k) : '.') : c)).join('') })),
-        h('div', { class: 'pattern-side' }, choose('Pattern', menu, bar, (v) => update({ ...song, strum: v })), button('Practice it', () => void practise())),
+        h('div', { class: 'pattern-side' }, choose('Pattern', menu, bar, (v) => update({ ...song, strum: v === heard ? undefined : v })), button('Practice it', () => void practise())),
       );
     };
 
@@ -312,26 +369,61 @@ export class SongBook {
       this.open(song, 'Practice it');
     };
 
-    const listenAgain = async () => {
-      const part = h('p', { tabindex: '-1' }, 'Listening to the song again.');
-      again.replaceChildren(part);
+    /** Puts a message with its buttons above the song. */
+    const tell = (words: string, buttons?: HTMLElement) => {
+      const text = h('p', { tabindex: '-1' }, words);
+      again.replaceChildren(text, ...(buttons ? [buttons] : []));
       again.hidden = false;
-      part.focus();
-      play.disabled = listen.disabled = true;
-      try {
-        const fresh = await hearAgain(this.audio.ctx, song, (p) => (part.textContent = `Listening to the song again, ${Math.round(p * 100)}%`));
-        this.choices.delete(song.id);
-        if (again.isConnected) this.open(fresh);
-      } catch (e) {
-        if (!(e instanceof ImportError)) console.error('Song import:', e);
-        part.textContent = PROBLEM[e instanceof ImportError ? e.problem : 'failed'];
-        play.disabled = listen.disabled = false;
-      }
+      return text;
     };
-    again.hidden = song.version === ANALYSIS;
-    again.append(h('p', {}, 'Since you added this song I have learned to hear tempo, chords and strumming much better.'), button('Listen again', () => void listenAgain(), 'primary'));
+    /** Says so if the song can be heard better by now. */
+    const offer = () => {
+      if (lacksOnlyStrumming(song)) tell('I now hear the strumming of fast songs better, and everything you corrected stays.', button('Listen again', () => void follow(this.hear(song, false)), 'primary'));
+      else tell('Since you added this song I have learned to hear tempo, chords and strumming much better.', button('Listen again', ask, 'primary'));
+      again.hidden = song.version === ANALYSIS;
+    };
+    const ask = () => {
+      const asked = document.activeElement as HTMLElement;
+      const question = tell(
+        'This works out all chords and beats again, so the ones you corrected are lost.',
+        h('div', { class: 'fixes' }, button('Go ahead', () => void follow(this.hear(song, true))), button('Keep my corrections', () => {
+          offer();
+          (asked.isConnected ? asked : again.querySelector('button')!).focus();
+        })),
+      );
+      body.scrollTop = 0;
+      question.focus();
+    };
+    /** Shows how far the listening is, and then the song as I hear it now. The page stays, with whatever is being typed in it. */
+    const follow = async (job: Hearing) => {
+      const text = tell('');
+      job.show = () => (text.textContent = `Listening to the song again${job.part ? `, ${Math.round(job.part * 100)}%` : '.'}`);
+      job.show();
+      body.scrollTop = 0;
+      text.focus();
+      draw();
+      try {
+        song = (await job.done) ?? song;
+        if (document.activeElement === text) card.focus({ preventScroll: true });
+        offer();
+      } catch (e) {
+        text.textContent = PROBLEM[e instanceof ImportError ? e.problem : 'failed'];
+      }
+      draw();
+    };
 
-    const text = h('textarea', { rows: 6, 'aria-label': 'Words of the song', placeholder: 'Paste the words here. A chord sheet, with chords above the words, finds its place in the song by itself. So does an .lrc file.', on: { paste: () => look.replaceChildren() } });
+    const text = h('textarea', { rows: 6, 'aria-label': 'Words of the song', placeholder: 'Paste the words here. A chord sheet, with chords above the words, finds its place in the song by itself. So does an .lrc file.', on: {
+      paste: () => look.replaceChildren(),
+      drop: (e) => {
+        const file = [...((e as DragEvent).dataTransfer?.files ?? [])].find((f) => /\.(lrc|txt)$/i.test(f.name));
+        if (!file) return;
+        e.preventDefault();
+        // Anywhere else a dropped file is a song.
+        e.stopPropagation();
+        look.replaceChildren();
+        void file.text().then((sheet) => (text.value = sheet));
+      },
+    } });
     const look = h('p');
     /** What was in the box before a found version took its place, and that version. */
     let own = '';
@@ -355,6 +447,8 @@ export class SongBook {
       const loose = lines.some((l) => l.at === null);
       find.hidden = lines.length > 0;
       wordsTitle.textContent = lines.length ? `Lyrics, ${lines.filter((l) => l.text).length} lines${loose ? ', not in time yet' : ''}` : 'Add lyrics';
+      // Drawn again, the box would lose the cursor.
+      if (!lines.length && words.contains(text)) return;
       const move = (by: number) => update({ ...song, lyrics: lines.map((l) => ({ ...l, at: l.at === null ? null : Math.max(0, l.at + by) })) });
       const autoSync = async () => {
         const aligned = await syncLyrics(song.id, lines);
@@ -413,31 +507,29 @@ export class SongBook {
       return { title: song.title, mode: choice.mode, chart: a.chart, bpm: song.bpm, meter: song.meter, capo: a.capo, pulses: a.pulses, ...(lyrics.length ? { lyrics } : {}), ...(recording ? { recording } : {}) };
     };
     const go = async (straight: 'play' | 'listen') => {
-      play.disabled = listen.disabled = true;
+      fetching = true;
+      hold();
       note.textContent = 'One moment, getting the recording ready.';
+      const speed = choice.mode === 'beat' ? choice.speed : 1;
       try {
-        if (straight === 'listen' || choice.mode === 'beat') await recordingReady();
+        // If the recording will not open, this page says so. The lesson then finds it ready.
+        await make(speed);
       } catch (e) {
+        fetching = false;
         draw();
         note.textContent = PROBLEM[e instanceof ImportError ? e.problem : 'failed'];
         (straight === 'play' ? play : listen).focus();
         return;
       }
-      if (elsewhere()) return;
-      // Until the first card is up, no bar may be opened any more.
-      body.inert = true;
+      if (elsewhere()) return void (fetching = false);
       const lesson: Lesson = {
         id: keyOf(song),
         name: song.title,
         summary: '',
         steps: [{ kind: 'play', title: song.title, text: [], mode: choice.mode, bpm: song.bpm, chart: '', make }],
       };
-      await new LessonRunner(this.ui, stage, this.audio, lesson, '♪', { straight, speed: choice.mode === 'beat' ? choice.speed : 1, exit: 'Back to the song' }).run();
+      await new LessonRunner(this.ui, stage, this.audio, lesson, '♪', { straight, speed, exit: 'Back to the song' }).run();
       this.open(song, straight === 'play' ? 'Play' : 'Listen');
-    };
-    const recordingReady = async () => {
-      const a = arrange(song, choice.part, levelOf(), choice.section ?? undefined);
-      await recordingOf(this.audio.ctx, song, a.start, a.end, choice.mode === 'beat' ? choice.speed : 1);
     };
 
     let sure = false;
@@ -447,28 +539,35 @@ export class SongBook {
         remove.textContent = 'Really delete this song?';
         return;
       }
-      delete saved.stars[keyOf(song)];
-      delete saved.bestScore[keyOf(song)];
+      for (const id of [keyOf(song), `${keyOf(song)}-strum`]) {
+        delete saved.stars[id];
+        delete saved.bestScore[id];
+      }
+      save();
       void deleteSong(song.id).finally(this.leave);
     } } }, 'Delete song');
     const play = button('Play', () => void go('play'), 'primary');
     const listen = button('Listen', () => void go('listen'));
 
-    body.append(again, options, pattern, h('div', { class: 'get-words' }, adding, find), h('details', {}, h('summary', {}, 'Beats or bars sound off?'), fixes), note, grid);
-    this.ui.replaceChildren(
-      h(
-        'section',
-        { class: 'sign card song', tabindex: '-1', 'aria-label': 'Your song' },
-        h('header', {}, h('span', { class: 'marker' }, '♪'), h('span', { class: 'lesson-name' }, 'Your song'), h('button', { class: 'link', type: 'button', on: { click: this.leave } }, 'All songs')),
-        title,
-        body,
-        h('footer', {}, h('div', { class: 'actions' }, remove, song.videoId ? button('Video', () => watchVideo(song.videoId!, song.title)) : null, listen, play)),
-      ),
+    const lyrics = h('div', { class: 'get-words' }, adding, find);
+    const beats = h('details', {}, h('summary', {}, 'Beats or bars sound off?'), fixes);
+    body.append(again, options, pattern, lyrics, beats, note, grid);
+    const card = h(
+      'section',
+      { class: 'sign card song', tabindex: '-1', 'aria-label': 'Your song' },
+      h('header', {}, h('span', { class: 'marker' }, '♪'), h('span', { class: 'lesson-name' }, 'Your song'), h('button', { class: 'link', type: 'button', on: { click: this.leave } }, 'All songs')),
+      title,
+      body,
+      h('footer', {}, h('div', { class: 'actions' }, remove, song.videoId ? button('Video', () => watchVideo(song.videoId!, song.title)) : null, listen, play)),
     );
+    this.ui.replaceChildren(card);
     stage.guitar.show(null, saved.settings.lefty);
+    offer();
     draw();
-    if (on) [...this.ui.querySelectorAll('button')].find((b) => b.textContent === on)!.focus();
-    else this.ui.querySelector<HTMLElement>('.song')!.focus({ preventScroll: true });
+    const hearing = this.hearing.get(song.id);
+    if (hearing) void follow(hearing);
+    else if (on) [...this.ui.querySelectorAll('button')].find((b) => b.textContent === on)!.focus();
+    else card.focus({ preventScroll: true });
   }
 
   private editBar(song: Song, bar: Bar, index: number, capo: number, update: (song: Song) => void) {

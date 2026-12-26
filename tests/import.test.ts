@@ -4,13 +4,13 @@ import { arrange, strumChart } from '../src/import/arrange';
 import { readSheet, timeLyrics } from '../src/import/lyrics';
 import { FPS, KEYS, LOWEST_KEY, type Roll } from '../src/import/model';
 import { findRhythm } from '../src/import/rhythm';
-import { barsOf, doubleTempo, halveTempo, makeSong, setMeter, shiftBars, strumOf, timeAt, upToDate, type Song } from '../src/import/song';
+import { barsOf, changeChord, doubleTempo, halveTempo, makeSong, reheard, setMeter, shiftBars, strumOf, timeAt, upToDate, type Song } from '../src/import/song';
 import { findStrumming, PRESETS } from '../src/import/strumming';
 
 const TONES: Record<string, number[]> = { C: [48, 52, 55, 60], G: [43, 50, 55, 59], D: [50, 57, 62, 66], Em: [40, 47, 52, 55], A: [45, 52, 57, 61], Am: [45, 52, 57, 60], F: [41, 48, 53, 57], Dm: [50, 57, 62, 65] };
 
 /** A song as the note model and the attack curve would show it: one chord per bar, struck where the pattern says. */
-function record(bpm: number, meter: 3 | 4, chords: string[], bar: string, bars: number, start = 0.8) {
+function record(bpm: number, meter: 3 | 4, chords: string[], bar: string, bars: number, up = 2.4, start = 0.8) {
   const spb = 60 / bpm;
   const seconds = start + bars * meter * spb + 1;
   const frames = Math.ceil(seconds * FPS);
@@ -24,15 +24,15 @@ function record(bpm: number, meter: 3 | 4, chords: string[], bar: string, bars: 
     [...bar].forEach((c, k) => {
       if (c === '.') return;
       const f = Math.round((from + (k * meter * spb) / bar.length) * FPS);
-      curve[f] = c === 'd' ? 3 : 2.4;
+      curve[f] = c === 'd' ? 3 : up;
     });
   }
   const roll: Roll = { frames, sounding, struck: new Float32Array(frames * KEYS) };
   return { roll, curve, seconds };
 }
 
-const songOf = (bpm: number, meter: 3 | 4, chords: string[], bar: string, bars = 32): Song => {
-  const { roll, curve, seconds } = record(bpm, meter, chords, bar, bars);
+const songOf = (bpm: number, meter: 3 | 4, chords: string[], bar: string, bars = 32, up?: number): Song => {
+  const { roll, curve, seconds } = record(bpm, meter, chords, bar, bars, up);
   const rhythm = findRhythm(curve, chordChanges(roll));
   return makeSong('Test', seconds, rhythm, findChords(roll, rhythm), [], 0.1, findStrumming(curve, rhythm));
 };
@@ -55,6 +55,18 @@ describe('hearing a song', () => {
     expect(heard.slice(2, 10).map((c) => c[0])).toEqual(Array.from({ length: 8 }, (_, i) => chords[(first + i) % 4]));
   });
 
+  it('fills silent beats and nothing else, also in a bar that begins before the recording', () => {
+    const heard = songOf(120, 4, ['C', 'G', 'Am', 'F'], 'd.d.d.d.');
+    const song = { ...heard, downbeat: 1, chords: ['C', '', ...heard.chords.slice(2)] };
+    const { from, chords } = barsOf(song)[0]!;
+    expect([from, chords]).toEqual([-3, ['', '', '', 'C']]);
+    expect(changeChord(song, from, 1, 'D', true).chords).toEqual(song.chords.map((c) => c || 'D'));
+  });
+
+  it('hears up-strokes that are much softer than the down-strokes', () => {
+    for (const bar of ['d.d.d.du', 'd.d.dudu', 'd.dududu', 'd.d.d.d.']) expect(songOf(118, 4, ['G', 'C', 'Em', 'D'], bar, 32, 1.2).heardStrum).toBe(bar);
+  });
+
   it('hears the strumming pattern', () => {
     expect(songOf(150, 4, ['D', 'G', 'Em', 'A'], 'd.du.udu').heardStrum).toBe('d.du.udu');
     expect(songOf(132, 3, ['G', 'Em', 'C', 'D'], 'd.d.d.').heardStrum).toBe('d.d.d.');
@@ -68,6 +80,14 @@ describe('hearing a song', () => {
       // Only strokes between the half beats make the hand go twice as fast.
       if (bpm < 100) for (const bar of ['d.dud.dud.dud.du', 'd..ud.dud..ud.du']) expect(heard(bar.slice(0, 4 * meter))).toBe(bar.slice(0, 4 * meter));
     }
+  });
+
+  it('does not take a soft drum on the third beat for a stroke', () => {
+    const bpm = 150;
+    const { curve } = record(bpm, 4, ['G'], 'd.du.udu', 30);
+    for (let b = 0; b < 30; b++) curve[Math.round((0.8 + ((b * 4 + 2) * 60) / bpm) * FPS)] = 1.3;
+    const beats = Array.from({ length: 120 }, (_, i) => 0.8 + (i * 60) / bpm);
+    expect(findStrumming(curve, { bpm, meter: 4, downbeat: 0, beats })).toBe('d.du.udu');
   });
 });
 
@@ -93,12 +113,36 @@ describe('strumming', () => {
   });
 
   it('rewrites the slow patterns of version 2 and leaves the corrections of the player alone', () => {
-    const old = { ...song, version: 2, heardStrum: 'd...d.d...d.d.d.', strum: 'd...d..ud.d.d.d.', chords: ['F#m', ...song.chords.slice(1)] };
-    expect(upToDate(old)).toEqual({ ...old, version: 3, heardStrum: 'd.du.udu' });
+    const old = { ...song, bpm: 75, version: 2, heardStrum: 'd...d.d...d.d.d.', strum: 'd...d..ud.d.d.d.', chords: ['F#m', ...song.chords.slice(1)] };
+    expect(upToDate(old)).toEqual({ ...old, version: 4, heardStrum: 'd.du.udu' });
     // Strokes between the half beats, or two slots per beat from the start: as before.
-    for (const heardStrum of ['d.dud.dud.dud.du', 'd.d.d.d.']) expect(upToDate({ ...old, heardStrum })).toEqual({ ...old, version: 3, heardStrum });
-    // Version 1 heard less, so it is still offered to be heard again.
+    for (const heardStrum of ['d.dud.dud.dud.du', 'd.d.d.d.']) expect(upToDate({ ...old, heardStrum })).toEqual({ ...old, version: 4, heardStrum });
+    // Version 1 heard less, and version 4 hears fast songs better, so these are still offered to be heard again.
     expect(upToDate({ ...old, version: 1 }).version).toBe(1);
+    for (const version of [2, 3]) expect(upToDate({ ...old, bpm: 150, version }).version).toBe(3);
+  });
+
+  it('keeps what the player chose and wrote when the song is heard again', () => {
+    const lyrics = [{ text: 'made up line', at: 3 }];
+    const mine = { ...song, title: 'Mine', capo: 2, strum: 'd...d...', lyrics };
+    const heard = songOf(120, 4, ['C', 'G', 'Am', 'F'], 'd.d.d.d.');
+    expect(reheard(mine, heard)).toEqual({ ...heard, id: song.id, title: 'Mine', added: song.added, capo: 2, strum: 'd...d...', lyrics });
+    // The chosen strumming follows the new count, as it does when the player changes that.
+    expect(reheard(mine, setMeter(heard, 3)).strum).toBe('d...d.');
+    // Neither may the video and the original times of the lyrics get lost.
+    expect(reheard({ ...mine, videoId: 'x', originalLyrics: lyrics }, heard)).toMatchObject({ videoId: 'x', originalLyrics: lyrics });
+  });
+
+  it('comes back to where it was after moving the bars all the way round', () => {
+    for (const bar of ['d.du.udu', 'd..u..d.', 'd...d...']) {
+      let s: Song = { ...song, heardStrum: bar, strum: bar };
+      for (let i = 0; i < 4; i++) {
+        s = shiftBars(s);
+        expect(strumOf(s)[0]).toBe('d');
+      }
+      expect(strumOf(s)).toBe(bar);
+      expect(s.heardStrum).toBe(bar);
+    }
   });
 
   it('keeps its shape when beats and bars are corrected', () => {

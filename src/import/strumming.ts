@@ -24,6 +24,9 @@ export const PRESETS: Record<3 | 4, { name: string; bar: Strumming }[]> = {
     { name: 'Half bars', bar: 'd...d...' },
     { name: 'Half bars with a lift', bar: 'd...d.du' },
     { name: 'Late answer', bar: 'd.d..ud.' },
+    { name: 'Down beats with a lift', bar: 'd.d.d.du' },
+    { name: 'Two slow, four quick', bar: 'd.d.dudu' },
+    { name: 'One slow, six quick', bar: 'd.dududu' },
   ],
   3: [
     { name: 'Waltz', bar: 'd.d.d.' },
@@ -70,7 +73,8 @@ const REST = 0.2;
 export function findStrumming(curve: Float32Array, rhythm: Rhythm): Strumming {
   const slots = slotsPerBeat(rhythm.bpm);
   const profile = strumProfile(curve, rhythm, slots);
-  const usual = patternsFor(rhythm.meter, slots).filter((bar) => profile.every((v, k) => (bar[k] === '.' ? v <= SURE : v >= REST || k === 0)));
+  // On the beat the hand strikes firmly. What is weak there is a drum, or a chord that rings on.
+  const usual = patternsFor(rhythm.meter, slots).filter((bar) => profile.every((v, k) => (bar[k] === '.' ? v <= SURE : v >= (k % slots ? REST : SURE) || k === 0)));
   const gap = (bar: Strumming) => profile.reduce((sum, v, k) => sum + Math.abs((bar[k] === '.' ? 0 : 1) - Math.min(1, Math.max(0, (v - REST) / (SURE - REST)))), 0);
   const found = usual.length ? usual.reduce((a, b) => (gap(b) < gap(a) - 1e-9 ? b : a)) : profile.map((v, k) => (k === 0 || v >= 0.3 ? stroke(k) : '.')).join('');
   return slots === 4 ? unhurried(found) : found;

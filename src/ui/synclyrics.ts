@@ -25,7 +25,7 @@ export async function syncLyrics(id: string, lines: LyricLine[]): Promise<LyricL
     cancel.textContent = 'Close';
   };
   try {
-    const file = await loadFile(id);
+    const file = await loadFile(id).catch(() => null);
     if (!file) throw new Error('Missing audio');
     status.textContent = 'Loading the English voice model on this device…';
     const aligned = await matchVocals(file, lines, controller.signal, (part) => {
