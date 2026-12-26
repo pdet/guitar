@@ -414,6 +414,8 @@ export class Session {
     if (heard === null || heard === target.midi) return;
     // The tail of the note just played is not a mistake.
     if (this.lastHit && heard === this.lastHit.midi && p.time - this.lastHit.pluckTime < 0.35) return;
+    // Nor is striking the string once more to hammer from it.
+    if (legato(target) && heard === this.notes.slice(0, target.id).findLast((n) => !legato(n))?.midi) return;
     target.wrongTries++;
     this.streak = 0;
     this.events.wrong(target, heard);

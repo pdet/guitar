@@ -178,8 +178,10 @@ export class AudioEngine {
   }
 
   private async learnRoom(mic: Microphone): Promise<SoundCheck> {
+    const output = await this.outputName();
     const first = await this.listenToRoom(mic);
-    if (!first.leaks || first.removed > QUIET_DB) return first;
+    // Plugging in headphones meanwhile spoils it as well.
+    if (this.output === output && (!first.leaks || first.removed > QUIET_DB)) return first;
     mic.again?.();
     return this.listenToRoom(mic);
   }

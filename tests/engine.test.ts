@@ -28,3 +28,23 @@ it('gives one answer to two sound checks at once', async () => {
   expect(engine.needsSoundCheck).toBe(false);
   vi.useRealTimers();
 });
+
+it('listens again when headphones are plugged in during a sound check', async () => {
+  vi.useFakeTimers();
+  let label = 'Speakers';
+  vi.stubGlobal('navigator', { mediaDevices: { enumerateDevices: async () => [{ kind: 'audiooutput', deviceId: 'default', label }] } });
+  let checks = 0;
+  const mic: { checked?: (result: SoundCheck) => void; worker: object } = {
+    worker: { postMessage: ({ phase }: { phase: string }) => phase === 'end' && (checks++, mic.checked!({ leaks: false, delay: 0, removed: 0 })) },
+  };
+  const ctx = { sampleRate: 8000, currentTime: 0, outputLatency: 0.01, createBuffer: () => ({ copyToChannel: () => {} }), createBufferSource: () => ({ connect: () => {}, start: () => {} }) };
+  const engine: AudioEngine = Object.assign(Object.create(AudioEngine.prototype), { ctx, mic, room: null, roomChanged: false });
+  const check = engine.soundCheck();
+  await vi.advanceTimersByTimeAsync(700);
+  label = 'Headphones';
+  await vi.advanceTimersByTimeAsync(8000);
+  await check;
+  expect(checks).toBe(2);
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});

@@ -463,6 +463,17 @@ describe('wait mode', () => {
     expect(e.wrong).not.toHaveBeenCalled();
   });
 
+  it('lets the player strike the string again before the hammer-on', () => {
+    const e = events();
+    const s = new Session(parseChart('3/5 h3/7 p3/5 2/5', { meter: 4, position: 5 }), 'wait', 60, e);
+    s.pluck(pluck(60, 1), 0);
+    for (let i = 0; i < 40; i++) s.advance(0.1, 1 + i * 0.1);
+    s.pluck(pluck(60, 5), 0);
+    expect(e.wrong).not.toHaveBeenCalled();
+    s.pluck(pluck(59, 6), 0);
+    expect(e.wrong).toHaveBeenCalledOnce();
+  });
+
   it('counts every stroke of a fast hand, and a slow stroke only once', () => {
     const play = (times: number[]) => {
       const e = events();
