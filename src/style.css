@@ -412,6 +412,11 @@ h2:focus, .card:focus { outline: none; }
   .hud-neck { grid-template-columns: 1fr auto; gap: 0.3rem 1rem; }
   .hud-neck .neck { grid-column: 1 / -1; grid-row: 2; }
 }
+/* This one may stay for minutes: beside the neck, not over its notes. */
+.hud > .hint.busy { left: 1.8rem; top: 8rem; translate: 0; max-width: 13rem; text-align: left; }
+@media (max-width: 860px) and (min-height: 501px) {
+  .hud > .hint.busy { inset: auto 0 11rem; width: fit-content; max-width: 94vw; margin-inline: auto; padding-inline: 0.8rem; font-size: 0.92rem; }
+}
 /* Little height: the word gives way to the hint. */
 @media (max-height: 700px) {
   .air:has(.hint.show) .call, .count:not(:empty) ~ .call { display: none; }

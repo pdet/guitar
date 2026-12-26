@@ -1,5 +1,6 @@
 // Runs on the audio thread. Collects the microphone (input 0) and what the app itself
 // is playing (input 1), stamped with the audio clock, and sends both to the detector worker.
+// The time of sending tells the worker how long they had to wait for it.
 class Capture extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -29,7 +30,7 @@ class Capture extends AudioWorkletProcessor {
       this.own[this.fill] = own ? own[i] : 0;
       if (++this.fill === this.size) {
         const { mic: a, own: b } = this;
-        this.out.postMessage({ mic: a, own: b, start: this.start }, [a.buffer, b.buffer]);
+        this.out.postMessage({ mic: a, own: b, start: this.start, sent: Date.now() }, [a.buffer, b.buffer]);
         this.renew();
         this.fill = 0;
       }

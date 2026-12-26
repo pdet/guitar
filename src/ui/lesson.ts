@@ -561,9 +561,11 @@ export class LessonRunner {
         continue;
       }
 
-      const best = this.accuracies.get(this.index) ?? -1;
-      this.accuracies.set(this.index, Math.max(best, outcome.accuracy));
-      this.score = Math.max(this.score, outcome.score);
+      if (outcome.rated) {
+        const best = this.accuracies.get(this.index) ?? -1;
+        this.accuracies.set(this.index, Math.max(best, outcome.accuracy));
+        this.score = Math.max(this.score, outcome.score);
+      }
       const after = await this.stepResult(step, outcome, speed, isStrummed(piece.chart.notes));
       if (after === 'next' || after === 'exit' || typeof after === 'number') return after;
       if (after === 'slower') speed = slower(speed, step.speeds);
@@ -573,10 +575,16 @@ export class LessonRunner {
 
   private stepResult(step: StepOf<'play'>, r: SessionResult, speed: number, strummed: boolean): Promise<'next' | 'again' | 'slower' | 'exit' | number> {
     return new Promise((resolve) => {
+      if (!r.rated) {
+        const actions = [button('Play again', () => resolve('again'), 'primary'), button('Continue', () => resolve('next'))];
+        this.card('This one does not count', ['This computer was too busy to hear you. Close other programs and try again.'], [], actions, resolve);
+        return;
+      }
       const timed = step.mode === 'beat';
       const heading = r.stars === 3 ? 'Beautifully done' : r.stars === 2 ? 'That works' : r.stars === 1 ? 'Getting there' : 'A tricky one';
       const lines: string[] = [];
-      if (timed && r.stars < 2) lines.push('Slow it down until it feels easy. Speed comes back quickly once your fingers know the way.');
+      if (r.unheard) lines.push(`This computer was too busy to hear everything, so ${r.unheard} ${r.unheard === 1 ? 'note was' : 'notes were'} left out.`);
+      else if (timed && r.stars < 2) lines.push('Slow it down until it feels easy. Speed comes back quickly once your fingers know the way.');
       else if (!timed && r.stars < 2) lines.push(strummed ? 'Look ahead to the next chord picture, and play it once more.' : 'Watch the neck diagram for the next finger position, and play it once more.');
       if (r.tendency !== null && Math.abs(r.tendency) > 0.045) {
         const early = `Wait for the ${strummed ? 'stroke' : 'note'} to touch the line.`;

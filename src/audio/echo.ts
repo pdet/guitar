@@ -82,6 +82,11 @@ export class EchoCanceller {
       return;
     }
     this.remember(ref);
+    // Digital silence: muted or unplugged. It does not hear the app either, and subtracting would add its sound.
+    if (mic.every((v) => v === 0)) {
+      echo.fill(0);
+      return;
+    }
     this.predict();
     this.followVolume(mic);
     for (let i = 0; i < block; i++) {

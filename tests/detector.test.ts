@@ -5,10 +5,10 @@ import { freqToMidi } from '../src/music';
 
 const SR = 48000;
 
-function run(signal: Float32Array, block = 512) {
+function run(signal: Float32Array, block = 512, start = 0) {
   const d = new Detector(SR);
   const events: DetectorEvent[] = [];
-  for (let i = 0; i + block <= signal.length; i += block) events.push(...d.push(signal.subarray(i, i + block), i));
+  for (let i = 0; i + block <= signal.length; i += block) events.push(...d.push(signal.subarray(i, i + block), start + i));
   return events;
 }
 
@@ -66,6 +66,13 @@ describe('ringing strings', () => {
     });
     // Around one in fifteen gets lost under neighbours that ring louder.
     expect(heard.length).toBeGreaterThanOrEqual(7);
+  });
+
+  it('numbers the strokes on when another microphone takes over', () => {
+    const signal = mix(3, [0.3, 1.3, 2.3].map((at) => ({ at, x: pluck(64, 0.9) })));
+    const numbers = [0, 5 * SR].flatMap((start) => attacks(run(signal, 512, start)).map(([p]) => p!.id));
+    expect(numbers.length).toBeGreaterThanOrEqual(6);
+    expect(new Set(numbers).size).toBe(numbers.length);
   });
 
   it('does not take a chord that rings on for new notes', () => {

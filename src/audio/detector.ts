@@ -275,6 +275,7 @@ export class Detector {
   /** A note that seems to gain: decided a few blocks later. */
   private doubt: { before: Float32Array; first: number[]; age: number } | null = null;
   private pending: { id: number; time: number; stage: number; chord: number; faint?: number[]; treble?: number | null }[] = [];
+  private skipping = false;
 
   /** `outputDelay`: seconds the app's sound needs to get out of the speaker, if known to be long. */
   constructor(
@@ -307,6 +308,8 @@ export class Detector {
     if (this.originFrame === null || startFrame !== this.originFrame + this.inputFrames) {
       // First block, or the stream skipped: restart the clock mapping.
       this.originFrame = startFrame - this.inputFrames;
+      // A detector for a new microphone must not give its attacks the numbers of the last one.
+      this.pluckId = startFrame;
     }
     for (let i = 0; i < block.length; i++) {
       this.inputFrames++;
@@ -314,6 +317,16 @@ export class Detector {
       if (this.micLine.push(block[i]!)) this.takeBlock(events);
     }
     return events;
+  }
+
+  /** Follows the sound without looking for notes, which takes a fraction of the time. */
+  skip(block: Float32Array, startFrame: number, ref?: Float32Array) {
+    this.skipping = true;
+    this.push(block, startFrame, ref);
+    this.skipping = false;
+    this.pending = [];
+    this.notes.length = 0;
+    this.doubt = null;
   }
 
   /** True once the last sound check no longer fits the room. */
@@ -377,6 +390,7 @@ export class Detector {
         this.envCount = 0;
       }
     }
+    if (this.skipping) return;
     this.findFaintAttack();
     this.reportPlucks(events);
     if (this.written >= this.nextFrameAt) {

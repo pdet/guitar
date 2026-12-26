@@ -53,9 +53,11 @@ interface Scene {
   moved?: boolean;
   /** The system volume is changed by this factor halfway through. */
   volume?: number;
+  /** The microphone is muted or unplugged halfway through. */
+  muted?: boolean;
 }
 
-function perform({ chart: source, chords, bpm, guitar, leak, playing = true, late = 0, moved = false, volume = 1 }: Scene) {
+function perform({ chart: source, chords, bpm, guitar, leak, playing = true, late = 0, moved = false, volume = 1, muted = false }: Scene) {
   const chart = parseChart(source);
   const spb = 60 / bpm;
   const zero = 2.2 + 4 * spb;
@@ -89,6 +91,8 @@ function perform({ chart: source, chords, bpm, guitar, leak, playing = true, lat
       }
     });
   }
+
+  if (muted) mic.fill(0, length >> 1);
 
   let wrong = 0;
   const session = new Session(chart, 'beat', bpm, { hit() {}, miss() {}, wrong: () => wrong++, finish() {} });
@@ -149,6 +153,7 @@ describe('own sound against the guitar', () => {
   it.each([
     ['click only', { ...OPEN_STRINGS }],
     ['band', { ...TUNE }],
+    ['band, microphone muted halfway', { ...TUNE, muted: true }],
   ])('never scores the app playing by itself: %s', (_, scene) => {
     const r = perform({ ...scene, guitar: 0, leak: 0.5, playing: false });
     expect({ hits: r.hits, wrong: r.wrong, stray: r.stray }).toEqual({ hits: 0, wrong: 0, stray: 0 });

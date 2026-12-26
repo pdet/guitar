@@ -139,9 +139,12 @@ export function play(
       callTimer = window.setTimeout(() => call.classList.remove('show'), 1100);
     };
     let hintTimer = 0;
+    /** The detector lags by more than a second. Other hints would be about notes long gone. */
+    let busy = false;
     const showHint = (message: string) => {
+      if (busy) return;
       if (hint.textContent !== message) hint.textContent = message;
-      hint.classList.add('show');
+      hint.className = 'hint show';
       clearTimeout(hintTimer);
       hintTimer = window.setTimeout(() => hint.classList.remove('show'), piece.mode === 'wait' ? 6000 : 2200);
     };
@@ -163,7 +166,7 @@ export function play(
       {
         hit(note) {
           board.hit(note.id, note.grade === 'perfect' ? 1 : 0.4);
-          hint.classList.remove('show');
+          if (!busy) hint.classList.remove('show');
           hears(called(note));
           if (!demo) flashCall(piece.mode === 'beat' ? praise(note) : note.wrongTries ? 'Got it' : called(note), note.grade!);
           refresh();
@@ -195,6 +198,7 @@ export function play(
       },
       demo,
     );
+    if (!demo) session.heard = -Infinity;
 
     if (strip) stage.setShot({ kind: 'camp', ground: () => strip.getBoundingClientRect().top / innerHeight });
     else {
@@ -220,12 +224,27 @@ export function play(
       }
     }
 
+    const start = audio.now;
+    /** Audio time up to which the detector has listened, and until when a lag is worth telling. */
+    let listened = start;
+    let busyUntil = 0;
+    const tellLag = () => {
+      if (audio.now - listened > 1) busyUntil = audio.now + 3;
+      if (busy === audio.now < busyUntil) return;
+      busy = !busy;
+      clearTimeout(hintTimer);
+      if (!busy) return hint.classList.remove('show');
+      hint.textContent = 'This computer is too busy to hear you in time.';
+      hint.className = 'hint busy show';
+    };
+
     // The audio clock ticks in coarse steps; glide between them so notes move smoothly.
     let clock = audio.now;
     let paused = false;
     let over = false;
     const tick = (dt: number) => {
       if (paused || over) return session.beat;
+      if (session.heard < Infinity) tellLag();
       if (timed) {
         clock += dt;
         const drift = audio.now - clock;
@@ -234,10 +253,10 @@ export function play(
         const b = Math.floor(session.beat);
         count.textContent = session.beat < 0 && b >= -meter ? String(b + meter + 1) : '';
       } else {
-        session.advance(dt);
+        session.advance(dt, audio.now);
       }
       if (words.length) showWords(session.beat);
-      const pending = session.notes.filter((n) => n.state === 'pending');
+      const pending = session.ahead;
       if (neck) {
         const now = pending[0];
         neck.show(now, pending[1]);
@@ -261,10 +280,10 @@ export function play(
       return beat;
     };
 
-    // --- microphone
+    // --- microphone. During a pause the detector may still tell about what was played before it.
     // A stroke that counts is named by what it counted for, any other by what it sounded like.
     const onPluck = (p: Pluck) => {
-      if (paused || over) return;
+      if (over || p.time < start) return;
       session.pluck(p, p.time - zero - roundTrip);
       // While a chord is due, single notes of the strum mean nothing.
       if (!p.final || session.used.has(p.id) || session.target?.tones) return;
@@ -272,7 +291,7 @@ export function play(
       if (midi !== null) hears(noteName(midi - capo));
     };
     const onStrum = (st: Strum) => {
-      if (paused || over) return;
+      if (over || st.time < start) return;
       session.strum(st, st.time - zero - roundTrip);
       if (!st.final || session.used.has(st.id) || !session.target?.tones) return;
       const chord = strumHeard(st);
@@ -280,9 +299,11 @@ export function play(
     };
     const onFrame = (f: PitchFrame) => {
       level.style.width = `${Math.max(0, Math.min(100, (f.level + 75) * 1.7))}%`;
-      const held = paused || over ? null : pitchHeld(f);
+      if (over || f.time < start) return;
+      listened = f.time;
+      const held = pitchHeld(f);
       if (held) session.sounding(held.midi, held.time - zero - roundTrip);
-      if (!paused && !over) session.listen(f, zero + roundTrip);
+      session.listen(f, zero + roundTrip);
     };
     if (!demo) {
       audio.plucks.add(onPluck);
@@ -319,7 +340,9 @@ export function play(
       void (async () => {
         await audio.ctx.resume();
         if (!audio.micReady) await audio.openMic().catch(() => undefined);
-        clock = audio.now;
+        // Without a microphone there is nothing to wait for.
+        if (!audio.micReady) session.heard = Infinity;
+        clock = listened = audio.now;
         paused = false;
       })();
     };

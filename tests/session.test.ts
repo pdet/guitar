@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { MAX_MIDI, MIN_MIDI, type Pluck, type Strum } from '../src/audio/detector';
+import { MAX_MIDI, MIN_MIDI, type PitchFrame, type Pluck, type Strum } from '../src/audio/detector';
 import { parseChart, parseChords } from '../src/course/chart';
 import { MODULE_1 } from '../src/course/module1';
 import { Session } from '../src/game/session';
@@ -169,6 +169,138 @@ describe('beat mode', () => {
   });
 });
 
+describe('a detector that falls behind', () => {
+  const chart = parseChart('E4 E4 F4 G4');
+  /** The detector says: this far I have listened. */
+  const frame = (time: number): PitchFrame => ({ type: 'frame', time, level: -60, freq: null, clarity: 0, ownLevel: -120, ownShare: 0, notes: new Float32Array(40) });
+  const listening = (source = chart, bpm = 60) => {
+    const e = events();
+    const s = new Session(source, 'beat', bpm, e);
+    s.heard = -Infinity;
+    return { e, s };
+  };
+  /** The clock runs from `from` to `to` while the detector is `lag` behind it. */
+  const run = (s: Session, from: number, to: number, lag: number) => {
+    for (let t = from; t <= to; t += 0.02) {
+      s.listen(frame(t - lag), 0);
+      s.seek(t, 0);
+    }
+  };
+
+  it('misses nothing that it has not listened to yet', () => {
+    const { e, s } = listening();
+    run(s, -2, 3, 2.5);
+    expect(e.miss).toHaveBeenCalledTimes(1);
+    s.pluck(pluck(64), 1.02);
+    run(s, 3, 4, 2.5);
+    expect(e.miss).toHaveBeenCalledTimes(1);
+    expect(s.notes.map((n) => n.state)).toEqual(['missed', 'hit', 'pending', 'pending']);
+  });
+
+  it('shows the notes to come, not the ones that wait for a verdict', () => {
+    const { s } = listening();
+    run(s, -2, 2.6, 2.5);
+    expect(s.target?.id).toBe(0);
+    expect(s.ahead.map((n) => n.id)).toEqual([3]);
+  });
+
+  it('calls a miss at the same moment as ever when it keeps up', () => {
+    const called: number[] = [];
+    for (const heard of [Infinity, -Infinity]) {
+      const e = events();
+      const s = new Session(chart, 'beat', 60, e);
+      s.heard = heard;
+      let next = -1;
+      for (let t = -1; !e.miss.mock.calls.length; t += 0.001) {
+        // A report every 32 ms, each of them 45 ms old.
+        if (heard < Infinity && t >= next) {
+          s.listen(frame(t - 0.045), 0);
+          next = t + 0.032;
+        }
+        s.seek(t, 0.03);
+        if (e.miss.mock.calls.length) called.push(t);
+      }
+    }
+    expect(called[1]).toBe(called[0]);
+  });
+
+  it('decides the last stroke before the piece ends', () => {
+    const { e, s } = listening(parseChart('E4 E4 E4 E4_ E4_'), 180);
+    run(s, -1, 1.52, 0.05);
+    expect(e.finish).not.toHaveBeenCalled();
+    s.pluck(pluck(64), 1.3);
+    s.seek(1.53, 0);
+    expect(e.finish).toHaveBeenCalledOnce();
+    const silent = listening(parseChart('E4 E4 E4 E4_ E4_'), 180);
+    run(silent.s, -1, 3, 0.05);
+    expect(silent.e.miss).toHaveBeenCalledTimes(5);
+    expect(silent.e.finish).toHaveBeenCalledOnce();
+  });
+
+  it('ends only when it has caught up', () => {
+    const { e, s } = listening();
+    run(s, -2, 5, 2.5);
+    expect(e.finish).not.toHaveBeenCalled();
+    s.pluck(pluck(67), 3);
+    run(s, 5, 8, 2.5);
+    expect(e.finish).toHaveBeenCalledOnce();
+    expect(s.result()).toMatchObject({ hits: 1, total: 4, unheard: 0 });
+  });
+
+  it('ends without a detector that has died, and blames nobody', () => {
+    const { e, s } = listening();
+    s.pluck(pluck(64), 0);
+    run(s, -2, 1.7, 0.05);
+    for (let t = 1.7; t < 5; t += 0.02) s.seek(t, 0);
+    expect(e.finish).toHaveBeenCalledOnce();
+    expect(e.miss).toHaveBeenCalledOnce();
+    expect(s.result()).toMatchObject({ hits: 1, total: 2, unheard: 2, accuracy: 0.5 });
+  });
+
+  it('leaves out what was due while nobody listened, but still counts what it heard', () => {
+    const long = parseChart('E4 E4 E4 E4 | E4 E4 E4 E4');
+    const { e, s } = listening(long);
+    run(s, -2, 2, 0.05);
+    s.pluck(pluck(64), 2);
+    // Everything from 2 to 5.3 is passed over.
+    run(s, 5.35, 9, 0.05);
+    expect(s.notes.map((n) => n.state)).toEqual(['missed', 'missed', 'hit', 'unheard', 'unheard', 'unheard', 'missed', 'missed']);
+    expect(e.miss).toHaveBeenCalledTimes(4);
+    expect(s.result()).toMatchObject({ hits: 1, total: 5, unheard: 3 });
+  });
+
+  it('does not rate a run with more than a quarter unheard', () => {
+    const rated = (from: number) => {
+      const { s } = listening(parseChart('E4 E4 E4 E4 | E4 E4 E4 E4'));
+      run(s, -2, 1, 0.05);
+      run(s, from, 9, 0.05);
+      return s.result();
+    };
+    expect(rated(2.2)).toMatchObject({ unheard: 2, rated: true });
+    expect(rated(3.2)).toMatchObject({ unheard: 3, rated: false });
+  });
+
+  it('waits for the late notes after it has corrected the sound delay', () => {
+    const long = parseChart('E4 F4 G4 F4 | E4 F4 G4 F4 | E4 F4 G4 F4');
+    const e = { ...events(), aligned: vi.fn() };
+    const s = new Session(long, 'beat', 120, e);
+    s.heard = -Infinity;
+    let next = 0;
+    for (let t = -2; t < 8; t += 0.01) {
+      // Every note arrives 0.4 s late and is reported 0.12 s after that.
+      const note = long.notes[next];
+      if (note && t >= note.beat / 2 + 0.52) {
+        s.pluck(pluck(note.midi, note.beat / 2 + 0.4), note.beat / 2 + 0.4);
+        next++;
+      }
+      s.listen(frame(t - 0.02), 0);
+      s.seek(t, 0);
+    }
+    expect(e.aligned).toHaveBeenCalledOnce();
+    expect(s.result().hits).toBe(12);
+  });
+});
+
 describe('wait mode', () => {
   it('accepts the right note as soon as it is in view, without counting early noise as a mistake', () => {
     const e = events();
@@ -195,5 +327,22 @@ describe('wait mode', () => {
     for (let i = 0; i < 100; i++) s.advance(0.1);
     expect(e.finish).toHaveBeenCalledOnce();
     expect(s.result()).toMatchObject({ hits: 2, accuracy: 0.5 });
+  });
+
+  it('does not scold for a note repeated because the credit came late', () => {
+    const e = events();
+    const s = new Session(parseChart('E4 F4 r r'), 'wait', 60, e);
+    const until = (from: number, to: number) => {
+      for (let t = from; t < to; t += 0.1) s.advance(0.1, t);
+    };
+    until(0, 13.1);
+    s.pluck(pluck(64, 10), 0);
+    expect(e.hit).toHaveBeenCalledOnce();
+    until(13.1, 15);
+    s.pluck(pluck(64, 12), 0);
+    s.pluck(pluck(64, 12.8), 0);
+    expect(e.wrong).not.toHaveBeenCalled();
+    s.pluck(pluck(64, 14.8), 0);
+    expect(e.wrong).toHaveBeenCalledOnce();
   });
 });

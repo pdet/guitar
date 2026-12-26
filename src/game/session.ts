@@ -4,7 +4,8 @@ import type { Chart, ChartNote } from '../course/chart';
 export type Grade = 'perfect' | 'good' | 'ok';
 
 export interface SessionNote extends ChartNote {
-  state: 'pending' | 'hit' | 'missed';
+  /** unheard: the detector could not listen when it was due, so nobody knows. */
+  state: 'pending' | 'hit' | 'missed' | 'unheard';
   grade?: Grade;
   /** Seconds early (negative) or late (positive). */
   delta?: number;
@@ -29,7 +30,11 @@ export interface SessionEvents {
 }
 
 export interface SessionResult {
+  /** Without the unheard ones, which count neither for nor against the player. */
   total: number;
+  unheard: number;
+  /** False when so much went unheard that the rest says little about the player. */
+  rated: boolean;
   hits: number;
   /** 0..1. In wait mode, notes found first try; in beat mode, notes hit in time. */
   accuracy: number;
@@ -53,6 +58,16 @@ const ALIGN_FROM = 0.09;
 /** Extra time before calling a miss: the detector reports up to this long after a pluck. */
 const REPORT_DELAY = 0.17;
 const CHORD_REPORT_DELAY = 0.25;
+/** The detector tells how far it is only now and then, so on any computer it seems up to this much behind. */
+const STEP = 0.06;
+/** Longer than this without listening, and strokes may have been lost ... */
+const GAP = 0.1;
+/** ... just before and after it as well. */
+const BLUR = 0.2;
+/** After the last note: how long to wait for a detector that has gone silent. */
+const PATIENCE = 3;
+/** A run with a larger share of unheard notes is not rated. */
+const UNHEARD = 0.25;
 /** Wait mode: how far ahead of the line a note may already be played. */
 const EARLIEST_BEATS = 2.1;
 const POINTS: Record<Grade, number> = { perfect: 100, good: 75, ok: 50 };
@@ -73,7 +88,20 @@ export class Session {
   streak = 0;
   bestStreak = 0;
   finished = false;
+  /**
+   * How far the detector has listened, on the clock of `pluck`. No note is missed before that.
+   * Infinity: nobody listens, so there is nothing to wait for.
+   */
+  heard = Infinity;
 
+  /** The present, and when the detector last said something, both on that clock too. */
+  private now = -Infinity;
+  private heardAt = -Infinity;
+  /** Beat mode: notes that may have been played while nobody listened. */
+  private readonly unsure = new Set<number>();
+  /** Wait mode: the audio clock, now and when the last note was credited. */
+  private clock = 0;
+  private creditedAt = 0;
   private readonly secondsPerBeat: number;
   /** Plucks and strums that counted for a note. */
   readonly used = new Set<number>();
@@ -115,27 +143,62 @@ export class Session {
     return this.notes.find((n) => n.state === 'pending');
   }
 
+  /** The notes still to play. One that is over may stay pending until the detector has listened that far. */
+  get ahead(): SessionNote[] {
+    return this.notes.filter((n) => n.state === 'pending' && this.now <= this.deadline(n));
+  }
+
+  /** When a note counts as missed, on the clock of `pluck`. */
+  private deadline(note: SessionNote) {
+    return note.beat * this.secondsPerBeat + this.limits[note.id]! + (note.tones ? CHORD_REPORT_DELAY : REPORT_DELAY);
+  }
+
   /** Beat mode: move to `seconds` after beat 0, as heard by the player. */
   seek(seconds: number, latency: number) {
     this.beat = seconds / this.secondsPerBeat;
-    for (const note of this.notes) {
-      if (note.state !== 'pending') continue;
-      const due = note.beat * this.secondsPerBeat;
-      if (this.auto) {
-        if (seconds >= due) this.register(note, 'perfect', 0);
-      } else if (seconds > due + this.limits[note.id]! + (note.tones ? CHORD_REPORT_DELAY : REPORT_DELAY) + latency) {
-        note.state = 'missed';
-        this.streak = 0;
-        const instead = this.suspects.get(note.id);
-        if (instead === undefined) this.events.miss(note, this.strays.get(note.id));
-        else this.events.wrong(note, instead);
-      }
-    }
-    if (this.beat >= this.chart.beats + 0.5) this.end();
+    this.now = seconds - latency;
+    if (this.auto) for (const note of this.notes) if (note.state === 'pending' && seconds >= note.beat * this.secondsPerBeat) this.register(note, 'perfect', 0);
+    this.settle();
+    if (this.beat < this.chart.beats + 0.5) return;
+    if (this.heard < Infinity && this.now - this.heardAt > PATIENCE) for (const n of this.notes) if (n.state === 'pending') n.state = 'unheard';
+    if (!this.target) this.end();
   }
 
-  /** Wait mode: roll forward, but stop at the next unplayed note. */
-  advance(dt: number) {
+  /** Calls the misses, as far as the detector has listened. */
+  private settle() {
+    for (const note of this.notes) {
+      if (note.state !== 'pending') continue;
+      const deadline = this.deadline(note);
+      if (this.now <= deadline || this.heard < deadline + this.shift - STEP) continue;
+      if (this.unsure.has(note.id)) {
+        note.state = 'unheard';
+        continue;
+      }
+      note.state = 'missed';
+      this.streak = 0;
+      const instead = this.suspects.get(note.id);
+      if (instead === undefined) this.events.miss(note, this.strays.get(note.id));
+      else this.events.wrong(note, instead);
+    }
+  }
+
+  /** Notes around a stretch that was passed over are no longer missed for sure. */
+  private heardTo(seconds: number) {
+    if (seconds - this.heard > GAP) {
+      for (const n of this.notes) {
+        const due = n.beat * this.secondsPerBeat + this.shift;
+        const limit = this.limits[n.id]! + BLUR;
+        if (due + limit > this.heard && due - limit < seconds) this.unsure.add(n.id);
+      }
+    }
+    this.heard = seconds;
+    this.heardAt = this.now;
+    this.settle();
+  }
+
+  /** Wait mode: roll forward, but stop at the next unplayed note. `clock` is the one of `Pluck.time`. */
+  advance(dt: number, clock = 0) {
+    this.clock = clock;
     const target = this.target;
     const rush = this.beat < this.rushTo ? 5 : 1;
     const next = this.beat + (dt / this.secondsPerBeat) * rush;
@@ -165,11 +228,17 @@ export class Session {
     this.register(note, WINDOW.find(([, w]) => Math.abs(delta) <= w)?.[0] ?? 'ok', delta);
   }
 
-  /** Hammer-ons and the like while other strings ring: one string goes from one note to the next. `late`: seconds to take off frame times. */
+  /** The detector has reported everything up to this frame. `late`: seconds to take off frame times. */
   listen(frame: PitchFrame, late: number) {
     this.frames.push(frame);
     if (this.frames.length > 24) this.frames.shift();
     if (this.finished || this.auto) return;
+    this.turn(frame, late);
+    this.heardTo(frame.time - late);
+  }
+
+  /** Hammer-ons and the like while other strings ring: one string goes from one note to the next. */
+  private turn(frame: PitchFrame, late: number) {
     const wanted = this.mode === 'wait' ? [this.target] : this.notes.filter((n) => n.state === 'pending' && legato(n) && Math.abs(frame.time - late - this.shift - n.beat * this.secondsPerBeat) <= this.limits[n.id]! + 0.1);
     for (const note of wanted) {
       const from = note && this.notes[note.id - 1];
@@ -205,7 +274,7 @@ export class Session {
         this.rushTo = target.beat;
         this.lastHit = { midi: target.midi, pluckTime: s.time };
         this.register(target, target.wrongTries ? 'ok' : 'perfect', null);
-      } else if (s.final && target.beat - this.beat <= 1) {
+      } else if (s.final && target.beat - this.beat <= 1 && this.answers(s.time)) {
         const heard = strumHeard(s);
         // Say nothing about a chord that rings on, or about a single string brushed by accident.
         if (heard === null) return;
@@ -310,7 +379,7 @@ export class Session {
       this.register(target, target.wrongTries ? 'ok' : 'perfect', null);
       return;
     }
-    if (!p.final || away > 1) return;
+    if (!p.final || away > 1 || !this.answers(p.time)) return;
     const heard = pluckHeard(p);
     if (heard === null || heard === target.midi) return;
     // The tail of the note just played is not a mistake.
@@ -318,6 +387,11 @@ export class Session {
     target.wrongTries++;
     this.streak = 0;
     this.events.wrong(target, heard);
+  }
+
+  /** Wait mode: when the last credit came late, whatever was played until then was not meant for this note. */
+  private answers(time: number) {
+    return time > this.creditedAt || !this.lastHit || this.creditedAt - this.lastHit.pluckTime < 0.35;
   }
 
   private pluckInTime(p: Pluck, seconds: number) {
@@ -353,6 +427,7 @@ export class Session {
     this.streak++;
     this.bestStreak = Math.max(this.bestStreak, this.streak);
     this.score += POINTS[grade] * this.multiplier;
+    this.creditedAt = this.clock;
     this.events.hit(note);
   }
 
@@ -364,7 +439,7 @@ export class Session {
 
   /** Share of the last eight decided notes that were hit; drives the fire. */
   get warmth() {
-    const decided = this.notes.filter((n) => n.state !== 'pending').slice(-8);
+    const decided = this.notes.filter((n) => n.state === 'hit' || n.state === 'missed').slice(-8);
     if (!decided.length) return 0.5;
     const good = decided.filter((n) => n.state === 'hit').length;
     return good / Math.max(4, decided.length);
@@ -373,11 +448,15 @@ export class Session {
   result(): SessionResult {
     const hits = this.notes.filter((n) => n.state === 'hit');
     const clean = this.mode === 'wait' ? hits.filter((n) => n.wrongTries === 0) : hits;
-    const accuracy = this.notes.length ? clean.length / this.notes.length : 0;
+    const unheard = this.notes.filter((n) => n.state === 'unheard').length;
+    const total = this.notes.length - unheard;
+    const accuracy = total ? clean.length / total : 0;
     const deltas = hits.map((n) => n.delta).filter((d): d is number => d !== undefined);
     deltas.sort((a, b) => a - b);
     return {
-      total: this.notes.length,
+      total,
+      unheard,
+      rated: unheard <= UNHEARD * this.notes.length,
       hits: hits.length,
       accuracy,
       score: this.score,

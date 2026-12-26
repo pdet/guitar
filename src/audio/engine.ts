@@ -153,7 +153,7 @@ export class AudioEngine {
   async soundCheck(): Promise<SoundCheck> {
     const { mic } = this;
     if (!mic) throw new MicError('missing');
-    const tell = (phase: 'begin' | 'end') => mic.worker.postMessage({ type: 'check', phase } satisfies ToWorker);
+    const tell = (phase: 'begin' | 'end') => mic.worker.postMessage({ type: 'check', phase, sent: Date.now() } satisfies ToWorker);
     const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
     const src = this.ctx.createBufferSource();
     src.buffer = this.buffer(renderSoundCheck(this.ctx.sampleRate));
