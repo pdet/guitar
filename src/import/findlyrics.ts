@@ -73,7 +73,7 @@ function read(record: Record<string, unknown>): Found {
 let quiet = 0;
 
 /** Versions of a song with their words, those about as long as the recording first. */
-export async function lookUp(title: string, artist: string, seconds: number): Promise<Found[]> {
+export async function lookUp(title: string, artist: string, seconds: number, timeout = PATIENCE): Promise<Found[]> {
   const pause = () => new LookupError('busy', Math.ceil((quiet - Date.now()) / 1000));
   if (Date.now() < quiet) throw pause();
   if (navigator.onLine === false) throw new LookupError('offline');
@@ -81,7 +81,7 @@ export async function lookUp(title: string, artist: string, seconds: number): Pr
   let records: unknown;
   try {
     const query = new URLSearchParams({ track_name: title, ...(artist ? { artist_name: artist } : {}) });
-    const answer = await fetch(`${SEARCH}?${query}`, { headers: HEADERS, credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(PATIENCE) });
+    const answer = await fetch(`${SEARCH}?${query}`, { headers: HEADERS, credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(timeout) });
     if (answer.status === 429 || answer.status === 503) {
       quiet = Date.now() + (Number(answer.headers.get('Retry-After')) || 60) * 1000;
       throw pause();
@@ -99,4 +99,25 @@ export async function lookUp(title: string, artist: string, seconds: number): Pr
   const found = songs.map(read).filter((f, i, all) => f.title && f.words && all.findIndex((o) => o.words === f.words && o.seconds === f.seconds) === i);
   if (!found.length) throw new LookupError(songs.some((r) => r.instrumental === true) ? 'instrumental' : 'nothing');
   return found.sort((a, b) => apart(a, seconds) - apart(b, seconds) || Number(b.timed) - Number(a.timed));
+}
+
+
+/** Only auto-select timed lyrics for a close match. Leave other versions to the manual search. */
+export async function syncedLyrics(name: string, seconds: number) {
+  const { title, artist } = guessNames(name);
+  if (!title || name.startsWith('YouTube · ')) return;
+  const normalize = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  try {
+    const results = await lookUp(title, artist, seconds, 4500);
+    const matches = results.filter((r) =>
+      r.timed && r.seconds && Math.abs(r.seconds - seconds) <= 3 &&
+      normalize(r.title) === normalize(title) && (!artist || normalize(r.artist) === normalize(artist)));
+    if (!matches.length || new Set(matches.map((r) => normalize(r.artist))).size > 1) return;
+    const best = matches.sort((a, b) => Math.abs(a.seconds - seconds) - Math.abs(b.seconds - seconds))[0]!;
+    const timed = readSheet(best.words).flatMap(({ text, at }) => at === null || at >= seconds ? [] : [{ text, at }]);
+    return timed.some((l) => l.text) ? timed : undefined;
+  } catch (error) {
+    // Network failures, instrumentals and missing lyrics should never prevent practice.
+    if (!(error instanceof LookupError)) throw error;
+  }
 }

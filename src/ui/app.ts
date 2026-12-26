@@ -7,6 +7,7 @@ import { button, flames, h } from './dom';
 import { keepFocus } from './focus';
 import { LessonRunner } from './lesson';
 import { besideCard, cardShift, clearPreview, windowTurned } from './preview';
+import { strumTiming } from './strumtiming';
 import { SongBook } from './songs';
 
 export class App {
@@ -243,6 +244,7 @@ export class App {
       h('label', { class: 'field' }, h('span', {}, 'Microphone', h('small', {}, 'Names appear once the microphone has been turned on.')), mics),
       slider('Band and song volume', 'music'),
       slider('Click volume', 'click'),
+      h('div', { class: 'field' }, h('span', {}, 'Strum difficulty', h('small', {}, 'Easy gives you more time before and after each beat. Hard requires tighter timing.')), strumTiming()),
       toggle('Left-handed', 'Mirrors the guitar, the neck and the chord pictures.', 'lefty'),
       h('div', { class: 'field' }, h('span', {}, 'Speakers', h('small', {}, 'I filter my own sound out of your microphone. Check again if you moved.')), recheck),
       h('div', { class: 'actions' }, reset, button('Done', () => dialog.close(), 'primary')),

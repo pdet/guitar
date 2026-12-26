@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { guessNames, lookUp, type LookupError } from '../src/import/findlyrics';
+import { guessNames, lookUp, syncedLyrics, type LookupError } from '../src/import/findlyrics';
 import { applyTaps, readSheet } from '../src/import/lyrics';
 import { clock } from '../src/ui/findlyrics';
 
@@ -55,6 +55,24 @@ describe('looking lyrics up', () => {
     const found = await lookUp('Paper Boat', '', 200);
     expect(found.map((f) => [f.seconds, f.timed])).toEqual([[197, true], [201, false], [260, false], [0, false], [0, false]]);
     expect(found[0]!.words).toBe(synced.trim());
+  });
+
+  it('only auto-selects timed lines for the right artist, title and duration', async () => {
+    const synced = '[00:01.00] Test one\n[00:04.25] Test two';
+    answer([record({ syncedLyrics: synced, duration: 202 }), record({ syncedLyrics: '[00:01] Wrong', artistName: 'Another Band' })]);
+    expect(await syncedLyrics('Some Band - Paper Boat (Official Video)', 200)).toEqual([
+      { text: 'Test one', at: 1 }, { text: 'Test two', at: 4.25 },
+    ]);
+    answer([record({ syncedLyrics: synced, duration: 207 }), record({ syncedLyrics: synced, trackName: 'Paper Boat Remix' }), record({})]);
+    expect(await syncedLyrics('Some Band - Paper Boat', 200)).toBeUndefined();
+  });
+
+  it('skips ambiguous versions and unavailable searches without failing the import', async () => {
+    const syncedLyricsText = '[00:01] Test line';
+    answer([record({ syncedLyrics: syncedLyricsText }), record({ syncedLyrics: '[00:02] Different line', artistName: 'Another Band' })]);
+    expect(await syncedLyrics('Paper Boat', 200)).toBeUndefined();
+    site.mockRejectedValueOnce(new TypeError('offline'));
+    expect(await syncedLyrics('Some Band - Paper Boat', 200)).toBeUndefined();
   });
 
   it('takes the plain words when the times are broken', async () => {

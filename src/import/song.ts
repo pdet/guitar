@@ -9,6 +9,7 @@ export interface Song {
   id: string;
   title: string;
   added: number;
+  videoId?: string;
   seconds: number;
   bpm: number;
   /** Seconds of every beat. */
@@ -28,6 +29,8 @@ export interface Song {
   strum?: Strumming;
   /** The words, pasted by the player. */
   lyrics?: LyricLine[];
+  /** Original timestamps before automatic vocal alignment. */
+  originalLyrics?: LyricLine[];
   /** Which edition of the analysis made this. */
   version?: number;
 }

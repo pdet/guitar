@@ -1,3 +1,5 @@
+import type { VideoSong } from '../import/youtube';
+import { linkDialog, videoDialog, watchVideo } from './youtube';
 import type { AudioEngine } from '../audio/engine';
 import type { Lesson } from '../course/module1';
 import { arrange, bestCapo, strumChart, type Level, type Part, type Section } from '../import/arrange';
@@ -15,6 +17,8 @@ import { LessonRunner } from './lesson';
 import type { Piece } from './play';
 import { besideCard, clearPreview, showPreview } from './preview';
 import { strumRow } from './strumrow';
+import { strumTiming } from './strumtiming';
+import { syncLyrics } from './synclyrics';
 import { tapLines } from './taplines';
 
 const PROBLEM: Record<ImportProblem, string> = {
@@ -30,7 +34,7 @@ const KINDS: [suffix: string, name: string][] = [['', 'major'], ['m', 'minor'], 
 const CLEAR = 0.4;
 const BARS_PER_PART = 8;
 
-const keyOf = (song: Song) => `song-${song.id}`;
+const keyOf = (song: Song | VideoSong) => `song-${song.id}`;
 
 interface Choice {
   part: Part;
@@ -46,8 +50,9 @@ interface Choice {
 /** The player's own recordings: adding, correcting and playing them. */
 export class SongBook {
   /** Files being listened to or refused. Kept here so that leaving the screen does not stop them. */
-  private readonly work: { name: string; part: number; problem?: string }[] = [];
+  private readonly work: { name: string; part: number; videoId?: string; sync?: AbortController; problem?: string }[] = [];
   private queue: Promise<unknown> = Promise.resolve();
+  private searchLocalLyrics = false;
   private readonly choices = new Map<string, Choice>();
   private refresh: () => void = () => undefined;
 
@@ -59,16 +64,24 @@ export class SongBook {
     private readonly leave: () => void,
   ) {}
 
-  add(files: Iterable<File>) {
+  add(files: Iterable<File>, video?: VideoSong, findWords = this.searchLocalLyrics) {
     for (const file of files) {
-      const job: SongBook['work'][number] = { name: file.name, part: 0 };
+      const job: SongBook['work'][number] = { name: video?.title ?? file.name, part: 0, videoId: video?.videoId };
       this.work.push(job);
       this.queue = this.queue.then(async () => {
         try {
+          const controller = new AbortController();
           await addSong(this.audio.ctx, file, (part) => {
             job.part = part;
             this.refresh();
-          });
+          }, video, findWords ? {
+            signal: controller.signal,
+            progress: (part) => {
+              job.sync = controller;
+              job.part = part;
+              this.refresh();
+            },
+          } : undefined);
           this.work.splice(this.work.indexOf(job), 1);
         } catch (e) {
           if (!(e instanceof ImportError)) console.error('Song import:', e);
@@ -87,7 +100,10 @@ export class SongBook {
       this.add([...(picker.files ?? [])]);
       picker.value = '';
     } } });
-    const add = button('Add a song', () => picker.click(), 'primary');
+    const localLyrics = h('input', { type: 'checkbox', checked: this.searchLocalLyrics, on: { change: () => {
+      this.searchLocalLyrics = localLyrics.checked;
+    } } });
+    const add = button('Add audio', () => picker.click(), 'primary');
     const draw = async () => {
       const songs = await listSongs().catch(() => []);
       const busy = this.work.map((job) =>
@@ -100,23 +116,30 @@ export class SongBook {
                 this.work.splice(this.work.indexOf(job), 1);
                 void draw();
               } } }, 'Dismiss'))
-            : h('span', {}, job.part ? `Listening for notes, ${Math.round(job.part * 100)}%` : 'Getting ready. The first song takes a little longer.'),
+            : job.sync
+              ? h('span', {}, `Syncing lyrics to vocals, ${Math.round(job.part * 100)}% `,
+                  h('button', { type: 'button', class: 'link', on: { click: () => job.sync?.abort() } }, 'Skip sync'))
+              : h('span', {}, job.part ? `Listening for notes, ${Math.round(job.part * 100)}%` : 'Getting ready. The first song takes a little longer.'),
           job.problem ? null : h('div', { class: 'meter' }, h('i', { style: `width:${Math.max(3, job.part * 100)}%` })),
         ),
       );
-      const rows = songs.map((song) =>
-        h('li', {}, h('button', { type: 'button', class: 'stop', on: { click: () => this.open(song) } },
-          h('span', { class: 'stop-name' }, song.title, h('small', {}, `${clock(song.seconds)}, ${Math.round(song.bpm)} beats/min`)),
-          saved.stars[keyOf(song)] ? flames(saved.stars[keyOf(song)]!, 18) : null)),
-      );
+      const attaching = new Set(this.work.filter((job) => !job.problem).map((job) => job.videoId));
+      const rows = songs.filter((song) => !song.videoId || !attaching.has(song.videoId)).map((song) => {
+        const open = () => 'beats' in song ? this.open(song) : videoDialog(song, this.refresh, (file, lyrics) => this.add([file], song, lyrics));
+        const detail = 'beats' in song ? `${clock(song.seconds)}, ${Math.round(song.bpm)} beats/min${song.originalLyrics ? ' · Auto-synced' : song.lyrics?.some((l) => l.text && l.at !== null) ? ' · Lyrics' : ''}` : 'YouTube';
+        return h('li', {}, h('button', { type: 'button', class: 'stop', on: { click: open } },
+          h('span', { class: 'stop-name' }, song.title, h('small', {}, detail)),
+          saved.stars[keyOf(song)] ? flames(saved.stars[keyOf(song)]!, 18) : null));
+      });
       keepFocus(list, () => list.replaceChildren(...busy, ...rows), add);
-      if (!busy.length && !rows.length) list.append(h('li', { class: 'empty' }, 'Drop an MP3 anywhere on this page, or choose one. I work out the chords and the tune, and you play along with the recording.'));
+      if (!busy.length && !rows.length) list.append(h('li', { class: 'empty' }, 'Add a YouTube link to play along with a video, or drop an MP3 here to learn the chords and tune.'));
     };
     this.refresh = () => void draw();
     void draw();
     return [
       list,
-      h('footer', {}, h('p', { class: 'about' }, 'Songs stay on this computer. Nothing is uploaded.'), picker, add),
+      h('label', { class: 'local-lyrics' }, localLyrics, 'Find synced lyrics for local files. Sends title and artist to LRCLIB.'),
+      h('footer', { class: 'song-actions' }, picker, button('YouTube link', () => linkDialog(this.refresh, (file, video, lyrics) => this.add([file], video, lyrics))), add),
     ];
   }
 
@@ -202,6 +225,8 @@ export class SongBook {
           : pick<Level>('Level', [['easy', 'Easy'], ['medium', 'Medium'], ['full', 'Full']], choice.level, (v) => (choice.level = v)),
         pick<Choice['mode']>('How', [['wait', 'Note by note'], ['beat', 'With the song']], choice.mode, (v) => (choice.mode = v)),
         ...(choice.mode === 'beat' ? [pick('Speed', [[0.5, '50%'], [0.7, '70%'], [0.85, '85%'], [1, '100%']] as [number, string][], choice.speed, (v) => (choice.speed = v))] : []),
+        ...(choice.mode === 'beat' && choice.part === 'chords'
+          ? [h('div', { class: 'option' }, h('span', {}, 'Strum difficulty'), strumTiming())] : []),
         choose('Part', parts, choice.section ? String(choice.section.from) : '', (v) => (choice.section = v === '' ? null : { from: Number(v), to: Number(v) + BARS_PER_PART })),
         ...(choice.part === 'chords'
           ? [choose('Capo', [['', auto ? `Best: fret ${auto}` : 'Best: no capo'], ['0', 'No capo'], ...[1, 2, 3, 4, 5, 6, 7].map((n): [string, string] => [String(n), `Fret ${n}`])], song.capo === null ? '' : String(song.capo), (v) => update({ ...song, capo: v === '' ? null : Number(v) }))]
@@ -331,12 +356,24 @@ export class SongBook {
       find.hidden = lines.length > 0;
       wordsTitle.textContent = lines.length ? `Lyrics, ${lines.filter((l) => l.text).length} lines${loose ? ', not in time yet' : ''}` : 'Add lyrics';
       const move = (by: number) => update({ ...song, lyrics: lines.map((l) => ({ ...l, at: l.at === null ? null : Math.max(0, l.at + by) })) });
+      const autoSync = async () => {
+        const aligned = await syncLyrics(song.id, lines);
+        if (!aligned || !body.isConnected || song.lyrics !== lines) return;
+        update({ ...song, lyrics: aligned, originalLyrics: song.originalLyrics ?? lines });
+      };
+      const restore = () => {
+        const { originalLyrics, ...rest } = song;
+        if (originalLyrics) update({ ...rest, lyrics: originalLyrics });
+      };
       words.replaceChildren(
         ...(lines.length
           ? [
-              h('p', {}, loose ? 'These words have no times. Play the song once and tap at the start of every line.' : 'The words show up while you play. If they are not quite in time, tap them along with the song once.'),
-              h('div', { class: 'fixes' }, button('Tap the lines in time', () => void tap(), loose ? 'primary' : 'plain'), ...(loose ? [] : [button('Half a second earlier', () => move(-0.5)), button('Half a second later', () => move(0.5))]), button('Remove the words', () => {
-                const { lyrics: _, ...rest } = song;
+              h('p', {}, loose ? 'These words have no times. Play the song once and tap at the start of every line.' : song.originalLyrics ? 'Auto-synced to this recording. You can restore the original times.' : 'Match English lyrics to the vocals on this device. Your original timing is saved.'),
+              h('div', { class: 'fixes' },
+                !loose && !song.originalLyrics ? button('Auto-sync lyrics', () => void autoSync(), 'primary') : null,
+                song.originalLyrics ? button('Restore original timing', restore) : null,
+                button('Tap the lines in time', () => void tap(), loose ? 'primary' : 'plain'), ...(loose ? [] : [button('Half a second earlier', () => move(-0.5)), button('Half a second later', () => move(0.5))]), button('Remove the words', () => {
+                const { lyrics: _, originalLyrics: _original, ...rest } = song;
                 text.value = look.textContent = '';
                 update(rest);
               })),
@@ -425,7 +462,7 @@ export class SongBook {
         h('header', {}, h('span', { class: 'marker' }, '♪'), h('span', { class: 'lesson-name' }, 'Your song'), h('button', { class: 'link', type: 'button', on: { click: this.leave } }, 'All songs')),
         title,
         body,
-        h('footer', {}, h('div', { class: 'actions' }, remove, listen, play)),
+        h('footer', {}, h('div', { class: 'actions' }, remove, song.videoId ? button('Video', () => watchVideo(song.videoId!, song.title)) : null, listen, play)),
       ),
     );
     stage.guitar.show(null, saved.settings.lefty);

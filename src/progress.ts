@@ -1,3 +1,4 @@
+import type { StrumDifficulty } from './game/session';
 import { MODULES } from './course/modules';
 
 interface Saved {
@@ -5,6 +6,7 @@ interface Saved {
   bestScore: Record<string, number>;
   settings: {
     lefty: boolean;
+    strumDifficulty: StrumDifficulty;
     music: number;
     click: number;
     micId: string | null;
@@ -18,7 +20,7 @@ const KEY = 'emberstring.v1';
 const fresh = (): Saved => ({
   stars: {},
   bestScore: {},
-  settings: { lefty: false, music: 0.7, click: 0.7, micId: null, roundTrip: null },
+  settings: { lefty: false, strumDifficulty: 'Medium', music: 0.7, click: 0.7, micId: null, roundTrip: null },
 });
 
 function load(): Saved {
@@ -29,7 +31,10 @@ function load(): Saved {
     return {
       stars: { ...raw.stars },
       bestScore: { ...raw.bestScore },
-      settings: { ...base.settings, ...raw.settings },
+      settings: {
+        ...base.settings, ...raw.settings,
+        strumDifficulty: ['Easy', 'Hard'].includes(raw.settings?.strumDifficulty) ? raw.settings.strumDifficulty : 'Medium',
+      },
     };
   } catch {
     return base; // Storage blocked or damaged: play on without saved progress.

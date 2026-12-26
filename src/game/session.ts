@@ -54,6 +54,8 @@ const WINDOW: [Grade, number][] = [
 /** Beginners get a wide window, as long as it cannot reach into the next note. */
 const WIDEST = 0.32;
 const NARROWEST = 0.2;
+export type StrumDifficulty = 'Easy' | 'Medium' | 'Hard';
+const STRUM_SCALE: Record<StrumDifficulty, number> = { Easy: 1.25, Medium: 1, Hard: 0.6 };
 /** Consistent offsets above this are the sound path, not the player. */
 const ALIGN_FROM = 0.09;
 /** Extra time before calling a miss: the detector reports up to this long after a pluck. */
@@ -128,6 +130,7 @@ export class Session {
     private readonly events: SessionEvents,
     /** Plays itself: used by "listen first". */
     readonly auto = false,
+    difficulty: StrumDifficulty = 'Medium',
   ) {
     this.notes = chart.notes.map((n) => ({ ...n, state: 'pending', wrongTries: 0 }));
     this.secondsPerBeat = 60 / bpm;
@@ -135,7 +138,8 @@ export class Session {
     this.limits = this.notes.map((n, i) => {
       const gaps = [this.notes[i - 1], this.notes[i + 1]].flatMap((o) => (o ? [Math.abs(o.beat - n.beat)] : []));
       const room = 0.42 * Math.min(4, ...gaps) * this.secondsPerBeat;
-      return Math.max(NARROWEST, Math.min(WIDEST, room));
+      const normal = Math.max(NARROWEST, Math.min(WIDEST, room));
+      return n.tones && mode === 'beat' ? normal * STRUM_SCALE[difficulty] : normal;
     });
     this.ringing = this.notes.map((n, i) => {
       if (n.shape || n.technique) return null;

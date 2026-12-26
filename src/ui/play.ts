@@ -3,6 +3,7 @@ import type { AudioEngine } from '../audio/engine';
 import type { Chart, ChordSpan } from '../course/chart';
 import { Session, type SessionNote, type SessionResult } from '../game/session';
 import { FINGER_NAME, noteName, OPEN_MIDI, shiftChord, STRING_COLOR, STRING_NUMBERS } from '../music';
+import { saved } from '../progress';
 import type { Stage } from '../scene/stage';
 import { button, h } from './dom';
 import { handPictures } from './hands';
@@ -77,18 +78,24 @@ export function play(
     const heard = h('b', {}, '–');
     const level = h('i');
     const words = piece.lyrics ?? [];
-    const line = h('p');
-    const following = h('p');
+    const title = h('span', {}, demo ? `Listen: ${piece.title}` : piece.title);
+    const line = h('p', { dir: 'auto' });
+    const following = h('p', { dir: 'auto' });
+    const lyrics = words.length ? h('div', { class: 'lyrics', hidden: true }, line, following) : null;
     let shownLine = -2;
+    let preview = false;
     const showWords = (beat: number) => {
-      // A moment early, to have time to read.
-      const now = words.findLastIndex((w) => w.beat <= beat + 0.3);
-      if (now === shownLine) return;
+      // Keep the title during a long intro. Cue the next line four beats before it starts.
+      const now = words.findLastIndex((w) => w.beat <= beat);
+      const soon = (words[now + 1]?.beat ?? Infinity) <= beat + 4;
+      if (now === shownLine && preview === soon) return;
       shownLine = now;
+      preview = soon;
       line.textContent = words[now]?.text ?? '';
-      following.textContent = words[now + 1]?.text ?? '';
+      following.textContent = soon ? words[now + 1]!.text : '';
+      title.hidden = !!(line.textContent || following.textContent);
+      lyrics!.hidden = !title.hidden;
     };
-    const lyrics = words.length ? h('div', { class: 'lyrics' }, line, following) : null;
     const ear = h('div', { class: 'ear', hidden: demo }, h('span', {}, 'I hear '), heard, h('div', { class: 'meter' }, level));
     const strip = lane && h('div', { class: 'hud-lane' }, lane.element);
     const pauseButton = button(demo ? 'Stop' : 'Pause', () => pause());
@@ -96,11 +103,11 @@ export function play(
       'section',
       { class: `hud${lane ? ' strummed' : ''}` },
       h('div', { class: 'hud-score', hidden: demo }, score, h('div', { class: 'hud-streak' }, chip, streak)),
-      h('div', { class: 'hud-title' }, h('span', {}, demo ? `Listen: ${piece.title}` : piece.title), h('div', { class: 'progress' }, bar)),
+      h('div', { class: 'hud-title' }, title, lyrics, h('div', { class: 'progress' }, bar)),
       h('div', { class: 'hud-buttons' }, demo ? null : button('Skip', () => leave('skip')), pauseButton),
       ...(hands
-        ? [h('div', { class: 'air' }, count, call, hint), strip, lyrics, h('div', { class: 'hud-hands' }, hands.element, how, ear)]
-        : [lyrics, count, call, hint, h('div', { class: 'hud-neck' }, h('div', { class: 'now' }, name, how), neck!.element, ear)]),
+        ? [h('div', { class: 'air' }, count, call, hint), strip, h('div', { class: 'hud-hands' }, hands.element, how, ear)]
+        : [count, call, hint, h('div', { class: 'hud-neck' }, h('div', { class: 'now' }, name, how), neck!.element, ear)]),
       due,
     );
     clearPreview(stage);
@@ -197,6 +204,7 @@ export function play(
         finish: () => leave(session.result(), 500),
       },
       demo,
+      saved.settings.strumDifficulty,
     );
     if (!demo) session.heard = -Infinity;
 

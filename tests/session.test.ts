@@ -448,3 +448,28 @@ describe('wait mode', () => {
     expect(e.wrong).toHaveBeenCalledOnce();
   });
 });
+
+describe('strum difficulty', () => {
+  it.each([
+    ['Easy', 0.4, 0.25], ['Medium', 0.32, 0.2], ['Hard', 0.192, 0.12],
+  ] as const)('accepts early and late chords within the %s window', (difficulty, slow, fast) => {
+    for (const [bpm, limit] of [[60, slow], [150, fast]] as const) {
+      for (const sign of [-1, 1]) {
+        const s = new Session(parseChart('[G] [D] [G] [D]'), 'beat', bpm, events(), false, difficulty);
+        s.strum(strum(G), sign * (limit + 0.001));
+        expect(s.notes[0]!.state).toBe('pending');
+        s.strum(strum(G), sign * (limit - 0.001));
+        expect(s.notes[0]!.state).toBe('hit');
+      }
+    }
+  });
+
+  it.each(['Easy', 'Medium', 'Hard'] as const)('leaves plucks and wait mode unchanged on %s', (difficulty) => {
+    const s = new Session(parseChart('E3 [G] [D] [G]'), 'beat', 60, events(), false, difficulty);
+    s.pluck(pluck(52), 0.3);
+    expect(s.notes[0]!.state).toBe('hit');
+    const wait = new Session(parseChart('[G] [D] [G] [D]'), 'wait', 60, events(), false, difficulty);
+    wait.strum(strum(G), 12);
+    expect(wait.notes[0]!.state).toBe('hit');
+  });
+});

@@ -1,3 +1,6 @@
+import { alignImport } from './sync';
+import { syncedLyrics } from './findlyrics';
+import type { VideoSong } from './youtube';
 import type { FromImporter, ToImporter } from './import.worker';
 import { MODEL_RATE } from './rates';
 import { upToDate, type Song } from './song';
@@ -41,8 +44,14 @@ async function inStores<T>(mode: IDBTransactionMode, work: (songs: IDBObjectStor
   });
 }
 
-export const listSongs = async () => ((await inStores('readonly', (songs) => songs.getAll())) as Song[]).map(upToDate).sort((a, b) => b.added - a.added);
-export const saveSong = (song: Song) => inStores('readwrite', (songs) => songs.put(song));
+export async function listSongs() {
+  const entries = await inStores('readonly', (songs) => songs.getAll()) as (Song | VideoSong)[];
+  return entries.map((song) => 'beats' in song ? upToDate(song) : song).sort((a, b) => b.added - a.added);
+}
+
+export const saveSong = (song: Song | VideoSong) => inStores('readwrite', (songs) => songs.put(song));
+// Re-adding a link must never overwrite an attached recording or its corrections.
+export const addVideo = (video: VideoSong) => inStores('readwrite', (songs) => songs.add(video));
 export const loadFile = (id: string) => inStores('readonly', (_, files) => files.get(id)) as Promise<Blob | undefined>;
 export const deleteSong = (id: string) =>
   inStores('readwrite', (songs, files) => {
@@ -116,9 +125,18 @@ async function analyse(ctx: BaseAudioContext, file: Blob, title: string, progres
 }
 
 /** Reads a sound file, works out its beats, chords, strumming and tune, and keeps both. */
-export async function addSong(ctx: BaseAudioContext, file: File, progress: (part: number) => void): Promise<Song> {
-  const song = await analyse(ctx, file, titleOf(file.name), progress);
+export async function addSong(ctx: BaseAudioContext, file: File, progress: (part: number) => void, video?: VideoSong,
+  sync?: { signal: AbortSignal; progress(part: number): void }): Promise<Song> {
+  const analysed = await analyse(ctx, file, titleOf(file.name), progress);
+  // Keep the new recording's UUID so cached audio and practice settings cannot
+  // carry over when a player deletes and later adds the same video again.
+  const song = video ? { ...analysed, title: video.title, videoId: video.videoId } : analysed;
+  if (sync) {
+    const lines = await syncedLyrics(song.title, song.seconds);
+    if (lines) Object.assign(song, await alignImport(file, lines, sync.signal, sync.progress));
+  }
   await inStores('readwrite', (songs, files) => {
+    if (video) songs.delete(video.id);
     files.put(file, song.id);
     return songs.put(song);
   });
@@ -130,7 +148,7 @@ export async function hearAgain(ctx: BaseAudioContext, song: Song, progress: (pa
   const file = await loadFile(song.id);
   if (!file) throw new ImportError('storage');
   const { id, title, added, capo, lyrics } = song;
-  const fresh: Song = { ...(await analyse(ctx, file, title, progress)), id, title, added, capo, ...(lyrics ? { lyrics } : {}) };
+  const fresh: Song = { ...(await analyse(ctx, file, title, progress)), id, title, added, capo, videoId: song.videoId, originalLyrics: song.originalLyrics, ...(lyrics ? { lyrics } : {}) };
   await saveSong(fresh);
   return fresh;
 }

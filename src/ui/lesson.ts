@@ -98,7 +98,7 @@ export class LessonRunner {
   }
 
   private async runStep(step: Step): Promise<Go> {
-    if (step.kind !== 'info' && step.kind !== 'mic') {
+    if (step.kind !== 'info' && step.kind !== 'mic' && !(step.kind === 'play' && this.options.straight === 'listen')) {
       const go = await this.getReady();
       if (go !== 'next') return go;
     }
