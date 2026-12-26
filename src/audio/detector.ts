@@ -152,6 +152,11 @@ const FAINT = {
   pause: 0.08,
   /** Strings only ring for so long after a clear attack. Without one, it is just noise in the room. */
   ringing: 2.5,
+  /** Strings have at least this clarity, or it is noise. Where the last `frames` of the envelope stay within `clear` dB of the room, it takes more. */
+  clarity: 0.2,
+  clearer: 0.6,
+  frames: 16,
+  clear: 4,
 };
 /**
  * A pick brings back the bright overtones that a ringing string loses first. That tells real
@@ -178,9 +183,9 @@ const TREBLE = {
   /** Above the background noise, and above what may be left of the app's own music (dB). */
   clear: 6,
   own: 10,
-  /** Gain (dB) that makes it a stroke, and below which it was none. */
-  struck: 0.3,
-  idle: -0.5,
+  /** Gain (dB) that makes it a stroke, and an up-stroke right where one is expected. */
+  struck: 0.8,
+  light: -0.5,
   /** Sudden gain (dB) that is worth a look while a chord rings. */
   onset: 2,
 };
@@ -340,7 +345,8 @@ export class Detector {
   private lastWasFaint = false;
   /** A note that seems to gain: decided a few blocks later. */
   private doubt: { before: Float32Array; first: number[]; age: number } | null = null;
-  private pending: { id: number; time: number; stage: number; chord: number; faint?: number[]; treble?: number | null; knock?: boolean; pitch?: number | null; expected?: Float64Array | null }[] = [];
+  /** `weak`: a single soft string at most, but no strum. */
+  private pending: { id: number; time: number; stage: number; chord: number; faint?: number[]; treble?: number | null; knock?: boolean; weak?: boolean; pitch?: number | null; expected?: Float64Array | null }[] = [];
   /** When strings were struck for certain. */
   private readonly strokes: number[] = [];
   private readonly newsFir: Float32Array;
@@ -485,14 +491,15 @@ export class Detector {
     this.env[this.envIndex % n] = db;
     const i = this.envIndex++;
     // Digital silence, before the microphone delivers, is not how quiet the room is.
-    if (db > -125) this.floor += db < this.floor ? 0.2 * (db - this.floor) : 0.004;
+    const silent = db < -125;
+    if (!silent) this.floor += db < this.floor ? 0.2 * (db - this.floor) : 0.004;
     const span = BRIGHT.span;
     this.bright[i % n] = bright;
     let sum = 1e-13;
     for (let k = 0; k < span; k++) sum += this.bright[(i - k + n) % n]! / span;
     const level = 10 * Math.log10(sum);
     this.brightLevel[i % n] = level;
-    this.brightFloor += level < this.brightFloor ? 0.2 * (level - this.brightFloor) : 0.004;
+    if (!silent) this.brightFloor += level < this.brightFloor ? 0.2 * (level - this.brightFloor) : 0.004;
     this.brightDoubt[i % n] = Math.max(-110, this.brightFloor + TREBLE.clear, brightEchoDb + ECHO_LEFTOVER_DB + TREBLE.own);
     if (i < 30) return;
 
@@ -530,12 +537,15 @@ export class Detector {
     if (this.candidate) this.candidate.strength = Math.max(this.candidate.strength, recent - peak);
     if (audible && jump > BRIGHT.onset) this.attack(this.candidate?.time ?? time);
     else if (this.candidate) {
-      // Too soft to have any bright overtones above the noise: benefit of the doubt,
-      // unless low strings are still ringing, whose beating looks just like that.
-      const ringing = this.lastClear >= 0 && time - this.lastClear < FAINT.ringing;
-      const dull = Math.max(level, brightBefore) < this.brightFloor + BRIGHT.dull && (!ringing || this.candidate.strength > 5);
-      if (jump > BRIGHT.confirm || dull) this.attack(this.candidate.time);
-      else if (i >= this.candidate.until) this.candidate = null;
+      // Too soft to have any bright overtones above the noise: benefit of the doubt, if it is clearly louder.
+      const dull = Math.max(level, brightBefore) < this.brightFloor + BRIGHT.dull;
+      if (jump > BRIGHT.confirm || (dull && this.candidate.strength > 5)) this.attack(this.candidate.time);
+      else if (i >= this.candidate.until) {
+        // Low strings that ring on beat against each other, and that looks just like a soft pluck.
+        const ringing = this.lastClear >= 0 && time - this.lastClear < FAINT.ringing;
+        if (dull && !ringing) this.attack(this.candidate.time, true);
+        else this.candidate = null;
+      }
     } else if (audible && jump > TREBLE.onset && level > this.brightDoubt[i % n]! && this.lastClear >= 0 && time - this.lastClear < FAINT.ringing && time - this.lastLight > REFRACTORY && time - this.lastPluck > (this.lastWasFaint ? 0.04 : REFRACTORY)) {
       // A light stroke across a ringing chord. Which notes it struck, if any can be told, comes later.
       this.lastLight = time;
@@ -544,12 +554,12 @@ export class Detector {
     }
   }
 
-  private attack(time: number) {
+  private attack(time: number, weak = false) {
     // What began as a light stroke was the first string of this one.
     this.pending = this.pending.filter((p) => p.faint?.length !== 0 || p.chord > 0 || time - p.time > REFRACTORY);
     this.candidate = null;
     this.strokes.push(time);
-    this.pending.push({ id: ++this.pluckId, time, stage: 0, chord: 0 });
+    this.pending.push({ id: ++this.pluckId, time, stage: 0, chord: 0, weak });
     this.lastPluck = time;
     this.lastWasFaint = false;
     this.lastClear = time;
@@ -586,7 +596,7 @@ export class Detector {
       const n = FAINT_HISTORY - 1;
       const before = now.map((_, i) => Math.max(past[n - 5]![i]!, past[n - 6]![i]!, past[n - 7]![i]!));
       const first = louder(before);
-      if (first.length) this.doubt = { before, first, age: 0 };
+      if (first.length && !this.hiss()) this.doubt = { before, first, age: 0 };
       return;
     }
     const { before, first } = this.doubt;
@@ -611,6 +621,14 @@ export class Detector {
     this.lastPluck = time;
     this.lastWasFaint = true;
     this.pending.push({ id: ++this.pluckId, time, stage: 0, chord: 0, faint: faint.map((i) => i + FAINT_LOW) });
+  }
+
+  /** Is this only the noise of the room, as when the strings are damped? Some note always becomes louder in it. */
+  private hiss() {
+    let sum = 0;
+    for (let k = 1; k <= FAINT.frames; k++) sum += this.env[(this.envIndex - k + this.env.length) % this.env.length]!;
+    const quiet = sum / FAINT.frames < this.floor + FAINT.clear;
+    return pitchOf(this.latest(2 * FAINT_WINDOW), this.halfRate).clarity < (quiet ? FAINT.clearer : FAINT.clarity);
   }
 
   /** Brightness (dB) gained by an attack and still there 30 ms later. A tick has dropped far below its own peak by then. */
@@ -675,7 +693,8 @@ export class Detector {
         p.stage++;
       }
       while (p.chord < CHORD_STAGES.length && this.now >= p.time + CHORD_STAGES[p.chord]!.at) {
-        events.push({ ...this.analyseStrum(p.id, p.time, p.chord), ...(p.faint ? { faint: p.faint } : {}), ...(p.treble == null ? {} : { treble: p.treble }), ...(p.knock ? { knock: true } : {}) });
+        const faint = p.faint ?? (p.weak ? [] : undefined);
+        events.push({ ...this.analyseStrum(p.id, p.time, p.chord), ...(faint ? { faint } : {}), ...(p.treble == null ? {} : { treble: p.treble }), ...(p.knock ? { knock: true } : {}) });
         p.chord++;
       }
     }
@@ -1058,20 +1077,24 @@ export function struckAgain(p: Pluck, midi: number, chord: number[], strict: boo
 /** Were these strings plucked together? */
 export function pinchMatches(p: Pluck, midis: number[]): boolean {
   if (leftover(p) || p.stage === 0 || !midis.every((m) => backed(p, m))) return false;
+  const at = (t: number) => p.tones[t - MIN_MIDI] ?? 0;
+  const grew = (t: number) => p.grown[t - MIN_MIDI]! > 1.2;
   return midis.every((m) => {
     // Look for the note where the others cannot reach: at the overtones that are only its own.
     const others = midis.filter((o) => o !== m).flatMap((o) => SERIES.map((k) => o + k));
     const own = OVERTONES.map((o) => m + o).filter((t) => t <= TOP_TONE && !others.some((o) => Math.abs(o - t) <= 1));
     if (own[0]! <= m + 12) {
-      const at = (t: number) => p.tones[t - MIN_MIDI] ?? 0;
       // A neighbouring note spills over, but then it is louder there. Next to another's overtone nobody can tell.
       const peak = (t: number) => [t - 1, t + 1].every((n) => at(n) <= at(t) || others.some((o) => Math.abs(o - n) <= 1));
-      return own.reduce((sum, t) => sum + (peak(t) && p.grown[t - MIN_MIDI]! > 1.2 ? at(t) : 0), 0) > 0.15;
+      // The knock of a finger on the wood is low too, but it is gone by the last report.
+      return own.reduce((sum, t) => sum + (peak(t) && grew(t) ? at(t) : 0), 0) > (p.final ? 0.15 : 0.3);
     }
     const i = m - MIN_MIDI;
-    if (p.gained[i]! > 0.22 && p.rise[i]! >= MIN_RISE) return true;
-    // Next to a loud new note, one that rang before gains little. It is there and it was struck.
-    return p.present[i]! > 0.3 && p.rise[i]! > 2.5;
+    if (p.rise[i]! < MIN_RISE) return false;
+    // How loud it sounds tells more than what it gained: next to a string that rang before, anything new gains a lot.
+    if (p.present[i]! > 0.13 && p.gained[i]! > 0.05) return true;
+    // It may hide in the lower note, but hardly two octaves up, where that one has little left.
+    return at(m + 24) > 0.1 && grew(m + 24) && at(m + 24) > 2 * Math.max(at(m + 22), at(m + 26));
   });
 }
 
@@ -1089,7 +1112,8 @@ export function turned(past: PitchFrame[], from: number, to: number): number | n
   const now = past.at(-1);
   if (!now || now.level < now.ownLevel + ECHO_LEFTOVER_DB) return null;
   const at = (f: PitchFrame, midi: number) => f.notes[midi - FAINT_LOW] ?? 0;
-  const strong = (f: PitchFrame) => at(f, to) > 1.15 * at(f, from) && at(f, to) > 0.12 * Math.max(...f.notes);
+  // One fret off sounds in `to` as well, but louder in the note beside it.
+  const strong = (f: PitchFrame) => at(f, to) > 1.15 * at(f, from) && at(f, to) > 0.12 * Math.max(...f.notes) && at(f, to) > Math.max(at(f, to - 1), at(f, to + 1));
   // Two frames in a row, or it may be a flicker.
   if (!strong(now) || !past.at(-2) || !strong(past.at(-2)!)) return null;
   const recent = past.filter((f) => now.time - f.time < 0.4);
@@ -1106,21 +1130,18 @@ export function pitchHeld(f: PitchFrame): { midi: number; time: number } | null 
   return Math.abs(exact - Math.round(exact)) < 0.4 ? { midi: Math.round(exact), time: f.time - FRAME_LAG } : null;
 }
 
-/** Could this strum be the chord with these note names? */
-export const strumMatches = (s: Strum, tones: number[]) => !s.knock && !leftover(s) && !partial(s, tones) && chordMatches(s.colours, tones);
+/** Could this strum be the chord with these note names? `light`: an up-stroke is expected right now. */
+export const strumMatches = (s: Strum, tones: number[], light = false) => !s.knock && !leftover(s) && !partial(s, tones, light) && chordMatches(s.colours, tones);
 
 /**
- * A chord that rings on while one string is touched has not been strummed again: at least two of
- * its notes must have become louder. Down on the thick strings neighbouring notes blur into each
- * other, so there a semitone beside will do, if enough notes rose at once.
+ * A chord that rings on has not been strummed again, although its notes swell and fade against
+ * each other, the more so on a guitar that is a little out of tune. Only a pick brings brightness
+ * back. Where nothing bright can be heard, three of its notes must have become louder at once.
  */
-function partial(s: Strum, tones: number[]) {
+function partial(s: Strum, tones: number[], light: boolean) {
   if (!s.faint) return false;
-  const off = (m: number, by: number) => tones.includes((m + by) % 12);
-  if (s.treble !== undefined && s.treble > TREBLE.struck) return false;
-  if (s.treble !== undefined && s.treble < TREBLE.idle) return true;
-  if (s.faint.filter((m) => off(m, 0)).length >= 2) return false;
-  return s.faint.length < 3 || s.faint.filter((m) => off(m, 0) || off(m, 1) || off(m, 11)).length < 2;
+  if (s.treble !== undefined) return s.treble < (light ? TREBLE.light : TREBLE.struck);
+  return s.faint.filter((m) => tones.includes(m % 12)).length < 3;
 }
 
 /** The plain chord a strum sounded like, if that is clear. */

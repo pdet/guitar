@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MAX_MIDI, MIN_MIDI, type PitchFrame, type Pluck, type Strum } from '../src/audio/detector';
+import { chordTones } from '../src/audio/strum';
 import { parseChart, parseChords } from '../src/course/chart';
 import { MODULE_1 } from '../src/course/module1';
 import { Session } from '../src/game/session';
@@ -169,6 +170,49 @@ describe('beat mode', () => {
     s.seek(1.5, 0);
     expect(e.hit).toHaveBeenCalledTimes(3);
     expect(e.miss.mock.calls).toEqual([[expect.objectContaining({ id: 2 }), undefined]]);
+  });
+
+  describe('strums', () => {
+    const pattern = parseChart('[G] [G]_ [G]^_ r_ [G]^_ [G]_ [G]^_ | [C] [C]_ [C]^_ r_ [C]^_ [C]_ [C]^_ | [D] [D]_ [D]^_ r_ [D]^_ [D]_ [D]^_');
+    const run = (late: number, pace = 1) => {
+      const e = { ...events(), aligned: vi.fn() };
+      const s = new Session(pattern, 'beat', 90, e);
+      pattern.notes.forEach((n, i) => {
+        const at = ((n.beat * 60) / 90) * pace + late + (i % 3) * 0.01;
+        s.seek(at, 0);
+        s.strum({ ...strum(chordTones(n.chord!)), time: at }, at);
+      });
+      s.seek(20, 0);
+      return { aligned: e.aligned.mock.calls.map(([x]) => x as number), hits: s.result().hits };
+    };
+
+    it('that all arrive late move the ruler as well', () => {
+      const { aligned, hits } = run(0.24);
+      expect(aligned).toHaveLength(1);
+      expect(aligned[0]).toBeCloseTo(0.25, 1);
+      // One or two were taken for the stroke after before that was clear.
+      expect(hits).toBeGreaterThan(pattern.notes.length - 3);
+    });
+
+    it('of a player who rushes are not taken for the stroke before', () => {
+      expect(run(-0.12)).toEqual({ aligned: [], hits: pattern.notes.length });
+    });
+
+    it('of a player who drags are not taken for a delay', () => {
+      expect(run(0, 1.03).aligned).toEqual([]);
+    });
+  });
+
+  it('takes a faint brush for an up-stroke only in the swing of a pattern', () => {
+    const ups = (first: boolean, late: number) => {
+      const s = new Session(parseChart('[G]_ [G]^_ r r r'), 'beat', 60, events());
+      if (first) s.strum(strum(G), 0);
+      s.strum({ ...strum(G), faint: [67], treble: 0 }, 0.5 + late);
+      return s.notes[1]!.state;
+    };
+    expect(ups(true, 0.05)).toBe('hit');
+    expect(ups(false, 0.05)).toBe('pending');
+    expect(ups(true, 0.15)).toBe('pending');
   });
 
   it('counts one pluck for one note only', () => {
@@ -414,6 +458,17 @@ describe('wait mode', () => {
     expect(e.hit).toHaveBeenCalledTimes(2);
   });
 
+  it('accepts a clear stroke for a note that is asked for but still far off, and no faint one', () => {
+    const e = events();
+    const s = new Session(parseChart('r- r E4 | [G]='), 'wait', 60, e);
+    s.pluck({ ...pluck(64), faint: [64] }, 0);
+    expect(e.hit).not.toHaveBeenCalled();
+    s.pluck(pluck(64), 0);
+    expect(e.hit).toHaveBeenCalledOnce();
+    s.strum({ ...strum(G), time: 1 }, 1);
+    expect(e.hit).toHaveBeenCalledTimes(2);
+  });
+
   it('holds at the note until it is played', () => {
     const e = events();
     const s = new Session(parseChart('E4 F4 r r'), 'wait', 60, e);
@@ -447,6 +502,27 @@ describe('wait mode', () => {
     expect(e.wrong).not.toHaveBeenCalled();
     s.pluck(pluck(64, 14.8), 0);
     expect(e.wrong).toHaveBeenCalledOnce();
+  });
+
+  it('lets a failed hammer-on be tried again without calling the first note wrong', () => {
+    const e = events();
+    const s = new Session(parseChart('3/5 h3/7 r r', { meter: 4, position: 5 }), 'wait', 60, e);
+    for (let i = 0; i < 40; i++) s.advance(0.1);
+    s.pluck(pluck(60, 4), 0);
+    for (let i = 0; i < 20; i++) s.advance(0.1);
+    s.pluck(pluck(60, 6), 0);
+    expect(e.wrong).not.toHaveBeenCalled();
+    s.pluck(pluck(64, 7), 0);
+    expect(e.wrong).toHaveBeenCalledOnce();
+  });
+
+  it('says so when only the thumb of a pinch was heard, without counting it as a mistake', () => {
+    const e = events();
+    const s = new Session(parseChart('5/3+1/0 r r r'), 'wait', 60, e);
+    for (let i = 0; i < 40; i++) s.advance(0.1);
+    s.pluck(pluck(48, 4), 0);
+    expect(e.wrong).toHaveBeenCalledWith(expect.objectContaining({ id: 0 }), 48);
+    expect(s.notes[0]!.wrongTries).toBe(0);
   });
 
   it('does not take the tail of a hammered note for a mistake', () => {

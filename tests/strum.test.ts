@@ -48,6 +48,22 @@ describe('chords', () => {
     for (const name of ['F:barre', 'Bm', 'F#m', 'C#m', 'G7', 'E7', 'B7', 'E5', 'A5', 'G5']) expect(strumMatches(strum(name), chordTones(name.split(':')[0]!)), name).toBe(true);
   });
 
+  it('does not take a chord that rings on for a new stroke, on a guitar slightly out of tune either', () => {
+    const cents = [0.08, -0.08, 0.04, -0.04, 0.08, -0.08];
+    for (const name of ['Em', 'G', 'Am']) {
+      const out = new Float32Array(3 * SR);
+      chordShape(name).map((p) => OPEN_MIDI[p.string] + p.fret).forEach((m, i) => {
+        const x = renderPluck(m + cents[i]!, SR, 2.5, { seed: i + 1 });
+        const o = Math.floor((0.3 + i * 0.012) * SR);
+        for (let k = 0; k < x.length; k++) out[o + k]! += x[k]! * 0.12;
+      });
+      const d = new Detector(SR);
+      const again = [];
+      for (let i = 0; i + 512 <= out.length; i += 512) again.push(...d.push(out.subarray(i, i + 512), i).filter((e) => e.type === 'strum' && e.time > 0.6 && strumMatches(e, chordTones(name))));
+      expect(again, name).toHaveLength(0);
+    }
+  });
+
   it('knows chord names', () => {
     expect(chordTones('C')).toEqual([0, 4, 7]);
     expect(chordTones('F#m7')).toEqual([6, 9, 1, 4]);

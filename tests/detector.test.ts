@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { continued, Detector, pluckHeard, pluckMatches, wrongNote, type DetectorEvent, type Pluck } from '../src/audio/detector';
+import { continued, Detector, MIN_MIDI, pinchMatches, pluckHeard, pluckMatches, turned, wrongNote, type DetectorEvent, type PitchFrame, type Pluck } from '../src/audio/detector';
 import { renderPluck } from '../src/audio/pluck';
 import { freqToMidi } from '../src/music';
 
@@ -112,6 +112,14 @@ describe('ringing strings', () => {
     expect(later.filter(([p]) => !p!.faint)).toHaveLength(0);
     expect(later.every((reports) => pluckHeard(reports.at(-1)!) === null)).toBe(true);
   });
+
+  it('does not hear notes in the hiss that is left when the strings are damped', () => {
+    const x = pluck(45, 0.5);
+    for (let i = 0; i < 1920; i++) x[x.length - 1 - i]! *= i / 1920;
+    const later = attacks(run(mix(3, [{ at: 0.3, x }]))).filter(([p]) => p!.time > 0.9);
+    const heard = Array.from({ length: 37 }, (_, i) => 40 + i).filter((m) => later.some((reports) => reports.some((p) => pluckMatches(p, m))));
+    expect(heard).toEqual([]);
+  });
 });
 
 describe('a bass note between strums', () => {
@@ -214,5 +222,48 @@ describe('plucks', () => {
 
   it('stays quiet in a noisy room', () => {
     expect(attacks(run(mix(3, [], 0.004)))).toHaveLength(0);
+  });
+});
+
+describe('two strings plucked together', () => {
+  /** A last report in which only the notes named here sound, are new and have overtones. */
+  const report = (o: { present: Record<number, number>; gained: Record<number, number>; tones: Record<number, number> }): Pluck => {
+    const list = (values: Record<number, number>, n = 42) => Array.from({ length: n }, (_, i) => values[i + MIN_MIDI] ?? 0);
+    return { type: 'pluck', id: 1, time: 1, stage: 2, final: true, pitch: null, clarity: 0.5, level: -20, ownLevel: -120, gained: list(o.gained), present: list(o.present), rise: list({}).map(() => 5), tones: list(o.tones, 66), grown: list({}, 66).map(() => 5), fresh: 1, lasting: 10, steady: true };
+  };
+
+  it('hears a soft finger two octaves above the thumb', () => {
+    expect(pinchMatches(report({ present: { 43: 1, 67: 0.17 }, gained: { 43: 1, 67: 0.17 }, tones: { 43: 1, 55: 0.6, 67: 0.4 } }), [43, 67])).toBe(true);
+  });
+
+  it('hears a soft finger one octave above the thumb by its high overtones', () => {
+    expect(pinchMatches(report({ present: { 55: 1, 67: 0.08 }, gained: { 55: 1, 67: 0.07 }, tones: { 55: 1, 67: 0.2, 74: 0.4, 79: 0.2, 91: 0.17, 93: 0.03 } }), [55, 67])).toBe(true);
+  });
+
+  it('is not fooled by the thumb alone on a string that still rang', () => {
+    expect(pinchMatches(report({ present: { 43: 1, 67: 0.08 }, gained: { 43: 1, 67: 0.45 }, tones: { 43: 1, 55: 0.6, 67: 0.2 } }), [43, 67])).toBe(false);
+  });
+
+  it('does not take the knock of the finger for the thumb', () => {
+    const knock = Float32Array.from({ length: SR * 0.12 }, (_, i) => Math.sin((2 * Math.PI * 110 * i) / SR) * Math.exp(-i / (SR * 0.015)));
+    const heard = (parts: { at: number; x: Float32Array; gain?: number }[]) => attacks(run(mix(1.6, parts))).flat().some((p) => pinchMatches(p, [45, 64]));
+    expect(heard([{ at: 1, x: knock, gain: 0.2 }, { at: 1, x: pluck(64) }])).toBe(false);
+    expect(heard([{ at: 1, x: pluck(45) }, { at: 1.003, x: pluck(64) }])).toBe(true);
+  });
+});
+
+describe('a note that changes without a pluck', () => {
+  /** Fret 5 rings, then the string sounds `to`. Neighbouring semitones blur into each other. */
+  const frames = (to: number): PitchFrame[] =>
+    Array.from({ length: 12 }, (_, k) => {
+      const sounds = k < 6 ? 60 : to;
+      const notes = Float32Array.from({ length: 40 }, (_, i) => [1, 0.6, 0.1][Math.abs(i + 40 - sounds)] ?? 0);
+      return { type: 'frame', time: k * 0.022, level: -20, freq: null, clarity: 0, ownLevel: -120, ownShare: 0, notes };
+    });
+
+  it('hears a hammer-on, but not one that lands a fret beside it', () => {
+    expect(turned(frames(62), 60, 62)).not.toBeNull();
+    expect(turned(frames(63), 60, 62)).toBeNull();
+    expect(turned(frames(61), 60, 62)).toBeNull();
   });
 });

@@ -40,7 +40,7 @@ export const MODULE_4: Lesson[] = [
     steps: [
       learn('Up and down', 'From C on string 5 to G on string 1 and back. Say the names while you play.', SCALE_C),
       time('With the click', 'Even volume, even length. That is all scales are for.', SCALE_C, 92, { chords: 'C F:2 C:2 G G F:2 G:2 F:2 C:2' }),
-      time('In pairs', 'Two notes per beat. Pick down and up in turn, whatever string comes next.', 'C3_ D3_ E3_ F3_ G3_ A3_ B3_ C4_ | D4_ E4_ F4_ G4_ G4_ F4_ E4_ D4_ | C4_ B3_ A3_ G3_ F3_ E3_ D3_ C3_ | C3=', 72, { chords: 'C G C C' }),
+      time('In pairs', 'Two notes per beat. Pick down and up in turn, whatever string comes next.', 'C3_ D3_ E3_ F3_ G3_ A3_ B3_ C4_ | D4_ E4_ F4_ G4_ G4_ F4_ E4_ D4_ | C4_ B3_ A3_ G3_ F3_ E3_ D3 | C3=', 72, { chords: 'C G C C' }),
     ],
   },
   {
