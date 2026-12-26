@@ -215,14 +215,16 @@ export function play(
       if (!piece.recording) for (const p of pulses ?? []) if (p.beat >= 0 && p.beat < chart.beats) track.click(zero + p.beat * spb, p.strong);
       if (piece.recording) track.recording(piece.recording, zero);
       if (piece.band) track.band(piece.band, zero, spb, meter, chart.notes.some((n) => Math.abs((n.beat % 1) - 2 / 3) < 0.01));
-      if (demo) {
-        for (const n of chart.notes) {
-          const length = n.beats * spb * 1.05;
-          if (n.shape) track.strum(n.shape.filter((p) => reach(n).includes(p.string)).map((p) => OPEN_MIDI[p.string] + p.fret + capo), zero + n.beat * spb, length, n.up ?? false);
-          else track.pluck(n.midi, zero + n.beat * spb, length, n.technique && n.technique !== 'harmonic' ? 0.45 : 0.8);
-        }
-      }
     }
+    /** The next two seconds only: thousands of strings waiting for their time would keep the audio thread too busy to play. */
+    let sounded = 0;
+    const soundAhead = () => {
+      for (let n; (n = chart.notes[sounded]) && zero + n.beat * spb < audio.now + 2; sounded++) {
+        const length = n.beats * spb * 1.05;
+        if (n.shape) track.strum(n.shape.filter((p) => reach(n).includes(p.string)).map((p) => OPEN_MIDI[p.string] + p.fret + capo), zero + n.beat * spb, length, n.up ?? false);
+        else track.pluck(n.midi, zero + n.beat * spb, length, n.technique && n.technique !== 'harmonic' ? 0.45 : 0.8);
+      }
+    };
 
     const start = audio.now;
     /** Audio time up to which the detector has listened, and until when a lag is worth telling. */
@@ -245,6 +247,7 @@ export function play(
     const tick = (dt: number) => {
       if (paused || over) return session.beat;
       if (session.heard < Infinity) tellLag();
+      if (demo) soundAhead();
       if (timed) {
         clock += dt;
         const drift = audio.now - clock;
@@ -312,11 +315,17 @@ export function play(
     }
 
     // --- pause and leave
+    // Hands on the guitar touch neither keys nor mouse, so the display would switch itself off.
+    let awake: Promise<WakeLockSentinel | null> | undefined;
+    const stayAwake = () => (awake = navigator.wakeLock?.request('screen').catch(() => null));
+    const letSleep = () => void awake?.then((lock) => lock?.release());
+    stayAwake();
     let menu: HTMLElement | null = null;
     const pause = (title = 'Paused') => {
       if (demo) return leave('quit');
       if (paused || over) return;
       paused = true;
+      letSleep();
       void audio.ctx.suspend();
       menu = h(
         'div',
@@ -335,6 +344,7 @@ export function play(
     const resume = () => {
       menu?.remove();
       menu = null;
+      stayAwake();
       hud.inert = false;
       pauseButton.focus();
       void (async () => {
@@ -372,6 +382,7 @@ export function play(
       clearTimeout(hintTimer);
       clearTimeout(callTimer);
       track.stop();
+      letSleep();
       void audio.ctx.resume();
       setTimeout(() => {
         stage.highway.show(false);

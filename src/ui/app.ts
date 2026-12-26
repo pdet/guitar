@@ -46,6 +46,8 @@ export class App {
     // Browsers only allow sound after a click, so the audio engine starts here.
     this.audio ??= new AudioEngine();
     void this.audio.ctx.resume();
+    // Safari allows this only just after a click, but from then on at any time, also for a song that took long to get ready.
+    void navigator.wakeLock?.request('screen').then((lock) => lock.release()).catch(() => undefined);
     this.songs ??= new SongBook(this.ui, this.stage, this.audio, () => this.trail());
     this.trail();
   }

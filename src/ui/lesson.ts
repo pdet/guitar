@@ -5,7 +5,6 @@ import type { GuitarView, Lesson, Step } from '../course/module1';
 import { starsFor, type SessionResult } from '../game/session';
 import { freqToMidi, noteName, OPEN_MIDI, shiftChord, STRING_COLOR, STRING_NAME, STRING_NUMBERS, type StringNo } from '../music';
 import { completeLesson, saved } from '../progress';
-import { PART_NAME } from '../scene/guitar';
 import type { Stage } from '../scene/stage';
 import { chordBox } from './chordbox';
 import { button, flames, h, s } from './dom';
@@ -195,16 +194,18 @@ export class LessonRunner {
     stage.guitar.show(view, saved.settings.lefty);
     const layer = h('div', { class: 'labels', 'aria-hidden': 'true' });
     this.ui.prepend(layer); // behind the card on small screens
-    const tags = stage.guitar.labelPoints().map(({ part }) => layer.appendChild(h('span', { class: 'tag' }, PART_NAME[part])));
+    const tags = stage.guitar.labelPoints().map(({ name }) => layer.appendChild(h('span', { class: 'tag' }, name)));
     const tips = stage.guitar.fingerPoints().map(({ finger }) => {
-      const label = `${noteName(OPEN_MIDI[finger.string] + finger.fret)}`;
-      const side = finger.string > 1 && (view.fingers?.length ?? 0) > 1 ? ' left' : '';
-      return layer.appendChild(h('span', { class: `tag note${side}`, style: `--c:${STRING_COLOR[finger.string]}` }, h('span', {}, label)));
+      // Several names beside the neck would stand next to the wrong dots.
+      const chord = (view.fingers?.length ?? 0) > 1 ? ' chord' : '';
+      return layer.appendChild(h('span', { class: `tag note${chord}`, style: `--c:${STRING_COLOR[finger.string]}` }, noteName(OPEN_MIDI[finger.string] + finger.fret)));
     });
     const names = stage.guitar.stringPoints().map(({ string }) =>
       layer.appendChild(h('span', { class: 'string-tag', style: `--c:${STRING_COLOR[string]}` }, h('b', {}, STRING_NAME[string]), h('small', {}, String(string)))),
     );
+    const card = this.ui.querySelector('.card')!;
     stage.onFrame = () => {
+      stage.neckAbove(cardShift(CARD_WIDTH) ? innerHeight : card.getBoundingClientRect().top);
       const place = (el: HTMLElement, at: Parameters<Stage['project']>[0]) => {
         const p = stage.project(at);
         el.style.transform = `translate(${p.x}px, ${p.y}px)`;

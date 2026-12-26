@@ -505,9 +505,10 @@ export function strumLane(notes: readonly ChartNote[], options: { meter: number;
           c.fillRect(x - lead - 0.75, fieldTop, 1.5, height - fieldTop);
         }
       }
-      if (t.kind === 'part' && pace / parts < countSize * 0.75) continue;
-      c.font = t.kind === 'part' ? font(600, countSize * 0.94) : font(800, countSize);
       const seen = clamp((x - 14) / 40, 0, 1);
+      // A letter first drawn at alpha 0 stays invisible in newer WebKit, also where it is drawn in full.
+      if (!seen || (t.kind === 'part' && pace / parts < countSize * 0.75)) continue;
+      c.font = t.kind === 'part' ? font(600, countSize * 0.94) : font(800, countSize);
       c.fillStyle = t.kind === 'part' ? CREAM_DIM : CREAM;
       c.globalAlpha = seen * (t.played ? 1 : t.kind === 'part' ? 0.7 : 0.58);
       c.fillText(t.text, x, countY);
@@ -604,6 +605,11 @@ export function strumLane(notes: readonly ChartNote[], options: { meter: number;
     draw(true);
   });
   observer.observe(element);
+  // The strokes are drawn ahead, and empty after the graphics chip has restarted.
+  canvas.addEventListener('contextrestored', () => {
+    layout();
+    draw(true);
+  });
   // Widths are measured again once the font is there.
   void document.fonts.ready.then(() => {
     layout();

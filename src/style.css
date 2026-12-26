@@ -223,9 +223,8 @@ h2:focus, .card:focus { outline: none; }
 .tag.note { --pad: 74px; font-size: 1.9rem; font-weight: 800; color: var(--c); }
 .tag.note::before { display: none; }
 .tag.note::after { left: 24px; width: 42px; background: var(--c); }
-.tag.note.left { padding: 0; }
-.tag.note.left > span { position: absolute; right: 74px; }
-.tag.note.left::after { left: -66px; }
+.tag.note.chord { left: -1em; width: 2em; padding: 0; font-size: clamp(0.8rem, 2.1vh, 1.1rem); text-align: center; color: #1c130c; text-shadow: none; }
+.tag.note.chord::after { display: none; }
 .string-tag {
   position: absolute; left: -12px; top: -26px; width: 24px; padding: 3px 0 4px; border-radius: 7px; display: grid; text-align: center; line-height: 1.1;
   background: var(--night); color: var(--c); box-shadow: 0 0 0 2px var(--c);
@@ -299,6 +298,7 @@ h2:focus, .card:focus { outline: none; }
 @keyframes call { 0% { opacity: 0; scale: 0.75; } 14% { opacity: 1; scale: 1.08; } 28% { scale: 1; } 65% { opacity: 1; } 100% { opacity: 0; transform: translateY(-18px); } }
 .hint { position: absolute; left: 50%; top: 53%; translate: -50% 0; max-width: min(34rem, 90vw); padding: 0.55rem 1.1rem; border-radius: 12px; background: rgb(8 21 27 / 0.86); font-weight: 600; text-align: center; opacity: 0; visibility: hidden; transition: opacity 0.2s, visibility 0.2s; }
 .hint.show { opacity: 1; visibility: visible; }
+.hud > .hint { width: max-content; }
 .hud-neck { position: absolute; left: 50%; bottom: 0.9rem; translate: -50% 0; display: grid; grid-template-columns: 190px minmax(0, 560px) 190px; align-items: center; gap: 1.2rem; width: min(1000px, calc(100vw - 2rem)); padding: 0.7rem 1.1rem 0.45rem; border-radius: 18px; background: rgb(8 21 27 / 0.82); }
 .now { text-align: right; line-height: 1.25; }
 .now-name { font-size: 3.3rem; font-weight: 800; line-height: 1; min-height: 1em; }
@@ -416,6 +416,12 @@ h2:focus, .card:focus { outline: none; }
 .hud > .hint.busy { left: 1.8rem; top: 8rem; translate: 0; max-width: 13rem; text-align: left; }
 @media (max-width: 860px) and (min-height: 501px) {
   .hud > .hint.busy { inset: auto 0 11rem; width: fit-content; max-width: 94vw; margin-inline: auto; padding-inline: 0.8rem; font-size: 0.92rem; }
+}
+/* Upright, there is room between the line where notes are played and the panel. */
+@media (max-aspect-ratio: 3/4) {
+  .hud:not(.strummed) { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 0.4rem; padding-bottom: 0.9rem; }
+  .hud > .hint, .hud-neck { position: static; translate: 0; }
+  .hud > .hint { padding: 0.35rem 0.8rem; font-size: 0.92rem; line-height: 1.25; }
 }
 /* Little height: the word gives way to the hint. */
 @media (max-height: 700px) {

@@ -3,7 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { GuitarModel } from './guitar';
+import { FIELD_OF_VIEW, GuitarModel } from './guitar';
 import { Highway } from './highway';
 import { FIRE_POSITION, trailShot, World } from './world';
 
@@ -27,7 +27,7 @@ export class Stage {
 
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(50, 1, 0.1, 900);
+  private readonly camera = new THREE.PerspectiveCamera(FIELD_OF_VIEW, 1, 0.1, 900);
   private readonly composer: EffectComposer;
   private readonly look = new THREE.Vector3(0, 4, -40);
   private readonly wantPosition = new THREE.Vector3();
@@ -76,6 +76,12 @@ export class Stage {
     this.frameShot();
   }
 
+  /** Keeps every mark on the guitar's neck above this line, given in CSS pixels. */
+  neckAbove(y: number) {
+    const air = 0.045; // a little more than half a mark
+    this.guitar.floor = (y + this.wantLift) / innerHeight - air;
+  }
+
   /** World point to CSS pixels. */
   project(point: THREE.Vector3) {
     const v = point.clone().project(this.camera);
@@ -110,7 +116,8 @@ export class Stage {
   }
 
   private resize() {
-    const ratio = Math.min(devicePixelRatio, 1.75);
+    // Not more points than a small graphics chip can draw sixty times a second.
+    const ratio = Math.min(devicePixelRatio, 1.75, Math.max(1, Math.sqrt(2.6e6 / (innerWidth * innerHeight))));
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(innerWidth, innerHeight, false);
     this.composer.setPixelRatio(ratio);

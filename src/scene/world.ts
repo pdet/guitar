@@ -425,6 +425,13 @@ export class World {
   }
 }
 
+/** A copy in main memory: canvases are empty after the graphics chip has restarted, and three.js loads its textures again. */
+export function textureOf(g: CanvasRenderingContext2D) {
+  const t = new THREE.Texture(g.getImageData(0, 0, g.canvas.width, g.canvas.height));
+  t.needsUpdate = true;
+  return t;
+}
+
 export function makeGlow() {
   const c = document.createElement('canvas');
   c.width = c.height = 128;
@@ -436,7 +443,7 @@ export function makeGlow() {
   r.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = r;
   g.fillRect(0, 0, 128, 128);
-  return new THREE.CanvasTexture(c);
+  return textureOf(g);
 }
 
 function sprite(map: THREE.Texture, color: string, size: number, opacity: number) {
@@ -463,7 +470,7 @@ function moonFace() {
     g.ellipse(rnd() * 256, rnd() * 256, 8 + rnd() * 34, 8 + rnd() * 26, rnd() * 3, 0, Math.PI * 2);
     g.fill();
   }
-  const t = new THREE.CanvasTexture(c);
+  const t = textureOf(g);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -485,7 +492,7 @@ function numberBoard(n: number) {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(String(n), 128, 97);
-  const t = new THREE.CanvasTexture(c);
+  const t = textureOf(g);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;

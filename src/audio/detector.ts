@@ -171,8 +171,8 @@ const FAINT_WINDOW = 1024;
 const FAINT_LOW = 40;
 const FAINT_HISTORY = 12;
 
-/** Everything runs at half rate; nothing above LISTEN_CEILING is needed. */
-const DECIMATION = 2;
+/** Everything runs at about this rate, half of the usual 48000; nothing above LISTEN_CEILING is needed. */
+const RATE = 24000;
 const BLOCK = 256;
 
 /** What may be left of the app's own sound after cancelling, relative to the sound itself. */
@@ -214,6 +214,8 @@ class HighPass {
 }
 
 export class Detector {
+  /** One sample out of so many is kept: 2 for most sound cards, 4 at 96 kHz. */
+  private readonly decimation: number;
   private readonly halfRate: number;
   private readonly ring: Float32Array;
   private readonly echoRing: Float32Array;
@@ -282,12 +284,13 @@ export class Detector {
     readonly sampleRate: number,
     outputDelay = 0,
   ) {
-    this.halfRate = sampleRate / DECIMATION;
+    this.decimation = Math.max(1, Math.round(sampleRate / RATE));
+    this.halfRate = sampleRate / this.decimation;
     this.ring = new Float32Array(Math.ceil(this.halfRate * RING_SECONDS));
     this.echoRing = new Float32Array(this.ring.length);
     this.fir = lowPass(LISTEN_CEILING + 600, 1600, sampleRate);
-    this.micLine = new Decimator(this.fir);
-    this.refLine = new Decimator(this.fir);
+    this.micLine = new Decimator(this.fir, this.decimation);
+    this.refLine = new Decimator(this.fir, this.decimation);
     this.refDelay = new Float32Array(Math.floor(outputDelay * this.halfRate) + 1);
     this.brightMic.tune(BRIGHT.from / this.halfRate);
     this.brightEcho.tune(BRIGHT.from / this.halfRate);
@@ -402,14 +405,15 @@ export class Detector {
   /** Audio-clock time of the newest sample in the ring. */
   private get now() {
     const filterDelay = (this.fir.length - 1) / 2;
-    return (this.originFrame! + this.written * DECIMATION - filterDelay) / this.sampleRate;
+    return (this.originFrame! + this.written * this.decimation - filterDelay) / this.sampleRate;
   }
 
   private pushEnvelope(db: number, echoDb: number, highDb: number, bright: number, brightEchoDb: number) {
     const n = this.env.length;
     this.env[this.envIndex % n] = db;
     const i = this.envIndex++;
-    this.floor += db < this.floor ? 0.2 * (db - this.floor) : 0.004;
+    // Digital silence, before the microphone delivers, is not how quiet the room is.
+    if (db > -125) this.floor += db < this.floor ? 0.2 * (db - this.floor) : 0.004;
     const span = BRIGHT.span;
     this.bright[i % n] = bright;
     let sum = 1e-13;
@@ -562,7 +566,7 @@ export class Detector {
 
   private envelopeTime(index: number) {
     const filterDelay = (this.fir.length - 1) / 2;
-    return (this.originFrame! + index * ENV_FRAME * DECIMATION - filterDelay) / this.sampleRate;
+    return (this.originFrame! + index * ENV_FRAME * this.decimation - filterDelay) / this.sampleRate;
   }
 
   private reportPlucks(events: DetectorEvent[]) {
@@ -704,7 +708,10 @@ export class Detector {
       };
       ownShare = Math.min(1, (2 * ECHO_LEFTOVER * tone(echo)) / (tone(w) + 1e-9));
     }
-    return { type: 'frame', time: this.now, level, freq, clarity, ownLevel, ownShare, notes: this.notes.at(-1) ?? new Float32Array(MAX_MIDI - FAINT_LOW + 1) };
+    // Room noise alone has no notes, or its flicker would pass for a hammer-on.
+    const loud = this.env[(this.envIndex - 1) % this.env.length]! > this.floor + 9;
+    const notes = (loud && this.notes.at(-1)) || new Float32Array(MAX_MIDI - FAINT_LOW + 1);
+    return { type: 'frame', time: this.now, level, freq, clarity, ownLevel, ownShare, notes };
   }
 
   private latest(size: number) {
@@ -981,8 +988,11 @@ class Decimator {
   private readonly line: Float32Array;
   private at: number;
 
-  constructor(private readonly fir: Float32Array) {
-    this.line = new Float32Array(fir.length - 1 + BLOCK * DECIMATION);
+  constructor(
+    private readonly fir: Float32Array,
+    private readonly every: number,
+  ) {
+    this.line = new Float32Array(fir.length - 1 + BLOCK * every);
     this.at = fir.length - 1;
   }
 
@@ -991,26 +1001,26 @@ class Decimator {
     this.line[this.at++] = x;
     if (this.at < this.line.length) return false;
     this.filter();
-    this.line.copyWithin(0, BLOCK * DECIMATION);
+    this.line.copyWithin(0, BLOCK * this.every);
     this.at = this.fir.length - 1;
     return true;
   }
 
   private filter() {
-    const { fir, line, low, high } = this;
+    const { fir, line, low, high, every } = this;
     const mid = (fir.length - 1) / 2;
     // Four results in one pass take little longer than one.
     for (let i = 0; i < BLOCK; i += 4) {
       let [a, b, c, d] = [0, 0, 0, 0];
-      for (let k = 0, p = (i + 1) * DECIMATION - 1; k < fir.length; k++, p++) {
+      for (let k = 0, p = (i + 1) * every - 1; k < fir.length; k++, p++) {
         const h = fir[k]!;
         a += h * line[p]!;
-        b += h * line[p + DECIMATION]!;
-        c += h * line[p + 2 * DECIMATION]!;
-        d += h * line[p + 3 * DECIMATION]!;
+        b += h * line[p + every]!;
+        c += h * line[p + 2 * every]!;
+        d += h * line[p + 3 * every]!;
       }
       low.set([a, b, c, d], i);
     }
-    for (let i = 0; i < BLOCK; i++) high[i] = line[(i + 1) * DECIMATION - 1 + mid]! - low[i]!;
+    for (let i = 0; i < BLOCK; i++) high[i] = line[(i + 1) * every - 1 + mid]! - low[i]!;
   }
 }

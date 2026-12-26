@@ -16,6 +16,7 @@ class Canvas {
   texts: { text: string; x: number; alpha: number; color: unknown }[] = [];
   setAttribute() {}
   append() {}
+  addEventListener() {}
   getContext() {
     const state: Record<string, unknown> = {};
     let [left, top] = [0, 0];

@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import type { GuitarView } from '../course/module1';
 import { STRING_COLOR, STRING_NUMBERS, type StringNo } from '../music';
+import { textureOf } from './world';
 
 /** One unit is 10 cm. The neck points up +y; the bridge saddle is at y = 0. */
 const SCALE = 6.5;
+/** Of the camera, in degrees from top to bottom. */
+export const FIELD_OF_VIEW = 50;
 const NUT_Y = SCALE;
 const TOP_Z = 0.5;
 const BOARD_Z = 0.72;
@@ -13,7 +16,7 @@ const stringX = (s: StringNo, y: number) => (3.5 - s) * THREE.MathUtils.lerp(0.1
 
 type Part = NonNullable<GuitarView['labels']>[number];
 
-export const PART_NAME: Record<Part, string> = {
+const PART_NAME: Record<Part, string> = {
   headstock: 'Headstock',
   pegs: 'Tuning pegs',
   nut: 'Nut',
@@ -32,6 +35,8 @@ const ANCHORS: Record<Part, THREE.Vector3> = {
   soundhole: new THREE.Vector3(0.42, 1.55, TOP_Z),
   bridge: new THREE.Vector3(0.7, -0.05, 0.65),
 };
+
+const FINGER_TIP = new THREE.SphereGeometry(0.043, 24, 16);
 
 /** Everything is shrunk toward the camera so the model never dips into the ground behind it. */
 const NEARER = 0.3;
@@ -55,6 +60,8 @@ export class GuitarModel {
   private shown = 0;
   private wanted = 0;
   private lefty = false;
+  /** How far down the window the neck can be seen, from 0 to 1. A card covers the rest. */
+  floor = 1;
 
   constructor() {
     this.build();
@@ -90,7 +97,7 @@ export class GuitarModel {
     for (const f of view.fingers ?? []) {
       const y = (fretY(f.fret) + fretY(f.fret - 1)) / 2 - (fretY(f.fret - 1) - fretY(f.fret)) * 0.16;
       const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(0.043, 24, 16),
+        FINGER_TIP,
         new THREE.MeshStandardMaterial({ color: STRING_COLOR[f.string], emissive: STRING_COLOR[f.string], emissiveIntensity: 0.55, roughness: 0.4 }),
       );
       dot.scale.z = 0.6;
@@ -110,16 +117,22 @@ export class GuitarModel {
   }
 
   /** Points on the model to label, in world space. */
-  labelPoints(): { part: Part; at: THREE.Vector3 }[] {
-    return (this.view.labels ?? []).map((part) => ({ part, at: this.model.localToWorld(ANCHORS[part].clone()) }));
+  labelPoints(): { name: string; at: THREE.Vector3 }[] {
+    const { labels = [], fret } = this.view;
+    return labels.map((part) => {
+      const at = ANCHORS[part].clone();
+      const numbered = part === 'frets' && fret;
+      if (numbered) at.y = fretY(fret);
+      return { name: numbered ? `Fret ${fret}` : PART_NAME[part], at: this.model.localToWorld(at) };
+    });
   }
 
-  /** One point per lit string, between the sound hole and the bridge. */
+  /** One point per lit string in the sound hole, which no card covers. In two rows, because the strings are close together on small screens. */
   stringPoints() {
-    return (this.view.strings ?? []).map((string) => ({
-      string,
-      at: this.model.localToWorld(new THREE.Vector3(stringX(string, 0.62), 0.62, 0.8)),
-    }));
+    return (this.view.strings ?? []).map((string) => {
+      const y = string % 2 ? 1.35 : 1.75;
+      return { string, at: this.model.localToWorld(new THREE.Vector3(stringX(string, y), y, 0.8)) };
+    });
   }
 
   fingerPoints() {
@@ -129,11 +142,22 @@ export class GuitarModel {
   private apply(k: number) {
     const pose = POSES[this.view.focus];
     const flip = this.lefty ? -1 : 1;
-    this.model.position.lerp(new THREE.Vector3(pose.p[0] * flip, pose.p[1] - (1 - this.shown) * 12, pose.p[2]), k);
+    this.model.position.lerp(new THREE.Vector3(pose.p[0] * flip, pose.p[1] + this.raised() - (1 - this.shown) * 12, pose.p[2]), k);
     this.model.scale.lerp(new THREE.Vector3(pose.s * flip, pose.s, pose.s), k);
     this.model.rotation.x += (pose.r[0] - this.model.rotation.x) * k;
     this.model.rotation.y += (pose.r[1] * flip - this.model.rotation.y) * k;
     this.model.rotation.z += (pose.r[2] * flip - this.model.rotation.z) * k;
+  }
+
+  /** Slides the neck up until the lowest mark is in sight. */
+  private raised() {
+    const { focus, fret } = this.view;
+    const { p, r, s } = POSES[focus];
+    const marks = [...this.fingers.children.map((dot) => dot.position.y), ...(fret ? [fretY(fret)] : [])];
+    if (focus !== 'frets' || !marks.length) return 0;
+    const lowest = new THREE.Vector3(0, Math.min(...marks), BOARD_Z).multiplyScalar(s).applyEuler(new THREE.Euler(...r));
+    const height = -(lowest.z + p[2]) * 2 * Math.tan(THREE.MathUtils.degToRad(FIELD_OF_VIEW / 2));
+    return Math.max(0, height * (0.5 - this.floor) - (lowest.y + p[1]));
   }
 
   private build() {
@@ -266,7 +290,7 @@ function spruce() {
     g.lineTo(x + (Math.random() - 0.5) * 4, 512);
     g.stroke();
   }
-  const t = new THREE.CanvasTexture(c);
+  const t = textureOf(g);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   // Shape UVs are in model units; fit the grain across the body.

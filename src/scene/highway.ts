@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { ChartNote, Technique } from '../course/chart';
 import { STRING_COLOR, STRING_NAME, STRING_NUMBERS, type StringNo } from '../music';
-import { makeGlow } from './world';
+import { makeGlow, textureOf } from './world';
 
 const LANE = 1.36;
 const LENGTH = 46;
@@ -328,9 +328,16 @@ export class Highway {
     const mark = [note.label ?? '', note.technique ? TECHNIQUE_MARK[note.technique] : ''].filter(Boolean).join(' ');
     if (mark) {
       const label = new THREE.Mesh(this.labelPlane, this.label(mark, false));
-      label.position.set(0, 1.05, -0.4);
-      label.rotation.x = -0.25;
-      label.scale.setScalar(note.label ? 0.9 : 0.62);
+      if (note.label) {
+        label.position.set(0, 1.05, -0.4);
+        label.rotation.x = -0.25;
+        label.scale.setScalar(0.9);
+      } else {
+        // Lying beside the pick, toward the middle of the neck: standing above it, the word would cover the number of the next note.
+        label.position.set(this.laneX(note.string) > 0 ? -1.75 : 1.75, 0.2, 0);
+        label.rotation.x = -1;
+        label.scale.setScalar(0.62);
+      }
       label.renderOrder = 7;
       body.add(label);
     }
@@ -511,7 +518,7 @@ function textTexture(text: string, color: string, size: number) {
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   g.fillText(text, 64, 69);
-  const t = new THREE.CanvasTexture(c);
+  const t = textureOf(g);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 8;
   return t;
@@ -533,7 +540,7 @@ function rosewood() {
     g.bezierCurveTo(x + (Math.random() - 0.5) * 26, 340, x + (Math.random() - 0.5) * 26, 680, x + (Math.random() - 0.5) * 12, 1024);
     g.stroke();
   }
-  const t = new THREE.CanvasTexture(c);
+  const t = textureOf(g);
   t.colorSpace = THREE.SRGBColorSpace;
   t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(1, 3);
@@ -556,7 +563,7 @@ function wideText(value: string) {
   g.strokeText(value, 256, 136, 490);
   g.fillStyle = '#fff3d6';
   g.fillText(value, 256, 136, 490);
-  const t = new THREE.CanvasTexture(c);
+  const t = textureOf(g);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
   return t;

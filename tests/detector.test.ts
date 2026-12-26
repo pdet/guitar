@@ -5,8 +5,8 @@ import { freqToMidi } from '../src/music';
 
 const SR = 48000;
 
-function run(signal: Float32Array, block = 512, start = 0) {
-  const d = new Detector(SR);
+function run(signal: Float32Array, block = 512, start = 0, rate = SR) {
+  const d = new Detector(rate);
   const events: DetectorEvent[] = [];
   for (let i = 0; i + block <= signal.length; i += block) events.push(...d.push(signal.subarray(i, i + block), start + i));
   return events;
@@ -73,6 +73,14 @@ describe('ringing strings', () => {
     const numbers = [0, 5 * SR].flatMap((start) => attacks(run(signal, 512, start)).map(([p]) => p!.id));
     expect(numbers.length).toBeGreaterThanOrEqual(6);
     expect(new Set(numbers).size).toBe(numbers.length);
+  });
+
+  it('hears the same from a sound card that runs at 96 kHz', () => {
+    const signal = mix(4, arpeggio.map((m, i) => ({ at: 0.3 + i * 0.3, x: pluck(m, 2.5, i + 1), gain: 0.15 })));
+    // The same sound in twice as many samples: the new ones lie halfway between the old.
+    const fine = Float32Array.from({ length: signal.length * 2 }, (_, i) => (signal[i >> 1]! + (signal[(i + 1) >> 1] ?? 0)) / 2);
+    const heard = (events: DetectorEvent[]) => attacks(events).map((reports) => pluckHeard(reports.at(-1)!));
+    expect(heard(run(fine, 1024, 0, SR * 2))).toEqual(heard(run(signal)));
   });
 
   it('does not take a chord that rings on for new notes', () => {
