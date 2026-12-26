@@ -95,6 +95,17 @@ describe('beat mode', () => {
     expect(s.result().hits).toBe(12);
   });
 
+  it('is not kept from it by light strokes that name no note', () => {
+    const long = parseChart('E4 F4 G4 F4 | E4 F4 G4 F4 | E4 F4 G4 F4');
+    const e = { ...events(), aligned: vi.fn() };
+    const s = new Session(long, 'beat', 60, e);
+    for (const n of long.notes) {
+      s.pluck(pluck(n.midi, n.beat + 0.43), n.beat + 0.43);
+      s.pluck({ ...pluck(50, n.beat + 0.7), faint: [] }, n.beat + 0.7);
+    }
+    expect(e.aligned).toHaveBeenCalledOnce();
+  });
+
   it('does not mistake a sloppy player for a sound delay', () => {
     const long = parseChart('E4 F4 G4 F4 | E4 F4 G4 F4 | E4 F4 G4 F4');
     const e = { ...events(), aligned: vi.fn() };
@@ -301,6 +312,83 @@ describe('a detector that falls behind', () => {
   });
 });
 
+describe('a bass note on a string that rings from the strum before', () => {
+  const chart = parseChart('{G} [G] s4 r r');
+  const TONES = 66;
+  /** Overtones of the open D string (midi 50): how strong, and how much louder than before. */
+  const again = (time: number, lasting: number, faint: number[], overtones: Record<number, [number, number]>): Pluck => {
+    const p = { ...pluck(50, time), pitch: null, clarity: 0.4, gained: Array(TONES).fill(0.3), rise: Array(TONES).fill(1), fresh: 0.2, lasting, faint, tones: Array(TONES).fill(0.01), grown: Array(TONES).fill(1) };
+    for (const [midi, [tone, grown]] of Object.entries(overtones)) [p.tones[+midi - MIN_MIDI], p.grown[+midi - MIN_MIDI]] = [tone, grown];
+    return p;
+  };
+  // The string's own tone is not louder than before, only the overtones that had faded come back.
+  const plucked = () => again(1, 5, [68], { 50: [0.5, 0.7], 62: [0.9, 1.1], 69: [0.5, 1.8], 74: [0.5, 3], 78: [0.4, 2.5], 81: [0.2, 2] });
+  const swelling = () => again(1, -1.8, [78], { 50: [0.5, 1], 62: [0.8, 0.9], 69: [0.6, 1.2], 74: [0.2, 2.1], 78: [0.5, 1.9], 81: [0.2, 1.3] });
+  const otherString = () => again(1, 5, [59], { 50: [0.5, 1], 62: [0.8, 0.9], 69: [0.6, 1], 74: [0.2, 1], 59: [0.6, 3], 71: [0.8, 3], 78: [0.5, 2.5], 83: [0.4, 4] });
+
+  it('counts when its overtones come back', () => {
+    const e = events();
+    new Session(chart, 'beat', 60, e).pluck(plucked(), 1);
+    expect(e.hit).toHaveBeenCalledOnce();
+  });
+
+  it('does not count when an overtone merely swells, or another string of the chord was struck', () => {
+    const e = events();
+    const s = new Session(chart, 'beat', 60, e);
+    s.pluck(swelling(), 1);
+    s.pluck(otherString(), 1);
+    expect(e.hit).not.toHaveBeenCalled();
+  });
+
+  it('moves note-by-note mode on when plucked, but not when the chord only swells', () => {
+    const e = events();
+    const s = new Session(chart, 'wait', 60, e);
+    const colours = Array.from({ length: 12 }, (_, i) => ([2, 7, 11].includes(i) ? 1 : 0.02));
+    s.strum({ type: 'strum', id: ++id, time: 0, final: true, level: -20, ownLevel: -120, colours }, 0);
+    for (let i = 0; i < 50; i++) s.advance(0.1);
+    expect(s.beat).toBe(1);
+    s.pluck(swelling(), 1);
+    s.pluck(plucked(), 2);
+    expect(s.target).toBeUndefined();
+  });
+
+  /** What the detector says about the sound the ringing strings would not have made by themselves. */
+  const news = (level: number, share: number) => ({ level, share: Array.from({ length: 20 }, (_, i) => (i === 50 - MIN_MIDI ? share : 0)) });
+  const hits = (mode: 'beat' | 'wait', p: Pluck) => {
+    const e = events();
+    const s = new Session(chart, mode, 60, e);
+    const colours = Array.from({ length: 12 }, (_, i) => ([2, 7, 11].includes(i) ? 1 : 0.02));
+    s.strum({ type: 'strum', id: ++id, time: 0, final: true, level: -20, ownLevel: -120, colours }, 0);
+    for (let i = 0; mode === 'wait' && i < 50; i++) s.advance(0.1);
+    s.pluck(p, 1);
+    return s.notes[1]!.state === 'hit';
+  };
+
+  it.each(['beat', 'wait'] as const)('counts when most of what is new belongs to it, but not when strings merely beat (%s)', (mode) => {
+    // Neither its pitch nor its overtones say anything.
+    const sound = (lasting: number) => again(1, lasting, [78], { 50: [0.5, 1], 62: [0.8, 0.9] });
+    expect(hits(mode, { ...sound(2), news: news(-4, 0.8) })).toBe(true);
+    expect(hits(mode, { ...sound(-0.5), news: news(-3, 0.8) }), 'a dull thumb').toBe(true);
+    expect(hits(mode, { ...sound(-2), news: news(-6, 0.8) }), 'beating strings').toBe(false);
+  });
+
+  it.each(['beat', 'wait'] as const)('does not count when the whole chord was struck instead (%s)', (mode) => {
+    expect(hits(mode, { ...plucked(), news: news(-0.5, 0.5) })).toBe(true);
+    expect(hits(mode, { ...plucked(), news: news(-0.5, 0) })).toBe(false);
+    expect(hits(mode, { ...plucked(), news: news(-9, 0.5) }), 'nothing new at all').toBe(false);
+  });
+
+  it('needs more than pitch and loudness to move on by itself', () => {
+    const p = { ...pluck(50, 1), tones: Array(TONES).fill(0.01), grown: Array(TONES).fill(1) };
+    expect(hits('beat', p)).toBe(true);
+    expect(hits('wait', p)).toBe(false);
+  });
+
+  it('does not take the end of a slow strum for the note after it', () => {
+    expect(hits('wait', { ...plucked(), time: 0.2 })).toBe(false);
+  });
+});
+
 describe('wait mode', () => {
   it('accepts the right note as soon as it is in view, without counting early noise as a mistake', () => {
     const e = events();
@@ -309,6 +397,20 @@ describe('wait mode', () => {
     expect(e.wrong).not.toHaveBeenCalled();
     s.pluck(pluck(64, 1), 0);
     expect(e.hit).toHaveBeenCalledOnce();
+  });
+
+  it('takes a faint repeat of a low note only if the string was struck for certain', () => {
+    const e = events();
+    const s = new Session(parseChart('6/0 6/0 r r'), 'wait', 60, e);
+    s.pluck(pluck(40, 1), 0);
+    for (let i = 0; i < 100; i++) s.advance(0.1);
+    const faint = (time: number, level: number, share: number): Pluck => ({ ...pluck(40, time), faint: [40], news: { level, share: Array.from({ length: 20 }, (_, i) => (i === 40 - MIN_MIDI ? share : 0)) } });
+    s.pluck(faint(1.02, -1, 0.85), 0); // the first stroke, heard twice
+    s.pluck(faint(2, -12, 0.7), 0);
+    s.pluck(faint(2, -3, 0.4), 0);
+    expect(e.hit).toHaveBeenCalledOnce();
+    s.pluck(faint(2, -3, 0.85), 0);
+    expect(e.hit).toHaveBeenCalledTimes(2);
   });
 
   it('holds at the note until it is played', () => {

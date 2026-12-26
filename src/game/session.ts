@@ -1,5 +1,6 @@
-import { pinchMatches, type PitchFrame, type Pluck, pluckHeard, pluckMatches, type Strum, strumHeard, strumMatches, turned } from '../audio/detector';
+import { pinchMatches, type PitchFrame, type Pluck, pluckHeard, pluckMatches, type Strum, strumHeard, strumMatches, struckAgain, struckAnew, turned } from '../audio/detector';
 import type { Chart, ChartNote } from '../course/chart';
+import { OPEN_MIDI } from '../music';
 
 export type Grade = 'perfect' | 'good' | 'ok';
 
@@ -70,11 +71,12 @@ const PATIENCE = 3;
 const UNHEARD = 0.25;
 /** Wait mode: how far ahead of the line a note may already be played. */
 const EARLIEST_BEATS = 2.1;
+/** ... and how many seconds after the last one it can be a stroke of its own on a string that already rings. */
+const SAME_STROKE = 0.3;
 const POINTS: Record<Grade, number> = { perfect: 100, good: 75, ok: 50 };
 
 /** Played without plucking: these are recognised by the pitch changing, not by an attack. */
 const legato = (n: ChartNote) => n.technique !== undefined && n.technique !== 'harmonic';
-const fits = (p: Pluck, n: ChartNote) => (n.together ? pinchMatches(p, n.together) : pluckMatches(p, n.midi));
 
 export const starsFor = (accuracy: number): 0 | 1 | 2 | 3 =>
   accuracy >= 0.9 ? 3 : accuracy >= 0.7 ? 2 : accuracy >= 0.4 ? 1 : 0;
@@ -106,6 +108,8 @@ export class Session {
   /** Plucks and strums that counted for a note. */
   readonly used = new Set<number>();
   private readonly limits: number[];
+  /** For a note whose string still rings with that very note from a strum: all notes of that strum. */
+  private readonly ringing: (number[] | null)[];
   /** Beat mode: other notes heard while a note was due. */
   private readonly suspects = new Map<number, number | string>();
   private readonly played: { p: Pluck; seconds: number }[] = [];
@@ -133,6 +137,19 @@ export class Session {
       const room = 0.42 * Math.min(4, ...gaps) * this.secondsPerBeat;
       return Math.max(NARROWEST, Math.min(WIDEST, room));
     });
+    this.ringing = this.notes.map((n, i) => {
+      if (n.shape || n.technique) return null;
+      const touched = this.notes.slice(0, i).findLast((o) => (o.shape ?? [o]).some((q) => q.string === n.string));
+      if (!touched?.tones || !touched.shape!.some((q) => q.string === n.string && q.fret === n.fret)) return null;
+      const capo = n.midi - OPEN_MIDI[n.string] - n.fret;
+      return touched.shape!.map((q) => OPEN_MIDI[q.string] + q.fret + capo);
+    });
+  }
+
+  private fits(p: Pluck, n: ChartNote) {
+    if (n.together) return pinchMatches(p, n.together);
+    const chord = this.ringing[n.id];
+    return chord ? struckAgain(p, n.midi, chord, this.mode === 'wait') : pluckMatches(p, n.midi);
   }
 
   get multiplier() {
@@ -323,7 +340,8 @@ export class Session {
     if (this.mode === 'wait') this.pluckWaiting(p);
     else {
       this.pluckInTime(p, seconds - this.shift);
-      if (p.final && this.events.aligned) this.checkAlignment(p, seconds - this.shift);
+      // A light stroke that names no note says nothing about the delay.
+      if (p.final && this.events.aligned && p.faint?.length !== 0) this.checkAlignment(p, seconds - this.shift);
     }
   }
 
@@ -339,7 +357,7 @@ export class Session {
       for (const n of this.notes) {
         if (n.tones) continue;
         const off = at - n.beat * this.secondsPerBeat;
-        if (Math.abs(off) < Math.min(0.6, Math.abs(nearest)) && fits(q, n)) nearest = off;
+        if (Math.abs(off) < Math.min(0.6, Math.abs(nearest)) && this.fits(q, n)) nearest = off;
       }
       if (nearest !== Infinity) offsets.push(nearest);
     }
@@ -355,7 +373,7 @@ export class Session {
     for (const note of this.notes) {
       if (note.state === 'hit') continue;
       const due = note.beat * this.secondsPerBeat;
-      const match = plucks.find(({ q, at }) => !this.used.has(q.id) && Math.abs(at - due) <= this.limits[note.id]! && !note.tones && fits(q, note));
+      const match = plucks.find(({ q, at }) => !this.used.has(q.id) && Math.abs(at - due) <= this.limits[note.id]! && !note.tones && this.fits(q, note));
       if (!match) continue;
       this.used.add(match.q.id);
       this.register(note, 'good', match.at - due);
@@ -370,9 +388,11 @@ export class Session {
     const away = target.beat - this.beat;
     // Playing a note as soon as it comes into view is fine: nobody has to wait for the line.
     if (away > EARLIEST_BEATS) return;
-    // What still rings must not tick off the same note again.
-    if (p.faint && this.lastHit?.midi === target.midi) return;
-    if (fits(p, target)) {
+    // What still rings must not tick off a note, nor may one stroke count twice, like the end of a slow strum.
+    const rang = this.ringing[target.id] !== null;
+    const separate = !this.lastHit || p.time - this.lastHit.pluckTime > SAME_STROKE;
+    if (rang ? !separate : p.faint && this.lastHit?.midi === target.midi && !(separate && struckAnew(p, target.midi))) return;
+    if (this.fits(p, target)) {
       this.used.add(p.id);
       this.lastHit = { midi: target.midi, pluckTime: p.time };
       this.rushTo = target.beat;
@@ -402,7 +422,7 @@ export class Session {
     for (const note of this.notes) {
       if (note.tones || note.state !== 'pending' || distance(note) > this.limits[note.id]!) continue;
       if (!nearest || distance(note) < distance(nearest)) nearest = note;
-      if (fits(p, note) && (!best || distance(note) < distance(best))) best = note;
+      if (this.fits(p, note) && (!best || distance(note) < distance(best))) best = note;
     }
     if (best) {
       this.used.add(p.id);

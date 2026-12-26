@@ -1,5 +1,5 @@
 import { freqToMidi, midiToFreq } from '../music';
-import { lowPass } from './dsp';
+import { FFT, lowPass } from './dsp';
 import { EchoCanceller, LEAK_DB } from './echo';
 import { LISTEN_CEILING } from './sounds';
 import { CHORD_TONES, chordHeard, chordMatches, noteColours } from './strum';
@@ -26,6 +26,9 @@ const HARMONICS = [1, 0.9, 0.75, 0.6, 0.45, 0.35];
 /** Halfway between the harmonics. */
 const BETWEEN = [0.5, 1.5, 2.5];
 const TOP_TONE = 103;
+/** The open sixth string, and the highest note that can be mistaken for a bass string. */
+const LOWEST_STRING = 40;
+const HIGHEST_RIVAL = 68;
 
 export interface PitchFrame {
   type: 'frame';
@@ -74,6 +77,16 @@ export interface Pluck {
   lasting: number;
   /** For an attack that hardly made the whole sound louder: the notes that did become louder. */
   faint?: number[];
+  /** What the strings that already rang would not have done by themselves. Missing where nobody can tell. */
+  news?: News;
+}
+
+/** The sound of an attack without the strings that merely rang on. */
+export interface News {
+  /** Its level next to the whole sound (dB). Near 0: something was struck. Far below: the strings just rang on. */
+  level: number;
+  /** How much of it each note explains, from MIN_MIDI up to NEWS.top (0 to 1). */
+  share: number[];
 }
 
 /** The same attack as a pluck of that id, heard as a whole chord. Sent twice, the second time with more certainty. */
@@ -167,6 +180,48 @@ const TREBLE = {
   /** Sudden gain (dB) that is worth a look while a chord rings. */
   onset: 2,
 };
+/**
+ * A ringing string is predictable: from the stretch before an attack follows how it would have gone on.
+ * Whatever differs from that is new, however loud the old sound still is. A string struck again starts
+ * anew too, even at the same loudness, because its vibration breaks off and begins from the pick.
+ */
+const NEWS = {
+  /** Below this level (dB, see `News`) nothing was struck. */
+  level: -7,
+  /**
+   * A note that explains this much of the news was struck, or this much more for every dB below `level`.
+   * Only the last report hears enough of it to tell.
+   */
+  share: 0.65,
+  purer: 0.035,
+  /**
+   * Strings that beat against each other are not foreseen perfectly. So where hardly anything became louder,
+   * a stroke must also be mostly new or have brought back brightness: `level` plus that gain (dB) is above this.
+   */
+  faint: -6,
+  /** Only low notes, which have enough overtones below `ceiling` (Hz). Those are what gets lost under a chord. */
+  top: 57,
+  ceiling: 1400,
+  /** About so many samples a second are plenty for that. */
+  rate: 4000,
+  /** Seconds of sound to learn from, at least and at most, and how long before the attack that ends. */
+  least: 0.1,
+  most: 0.2,
+  guard: 0.03,
+  /** Attacks found note by note are timed less exactly. */
+  faintGuard: 0.045,
+  /** Learned numbers per sample. */
+  order: 0.25,
+  /** How far (Hz) from its exact place an overtone may lie. */
+  width: 9,
+  /** With less than this besides every second, third or fifth overtone, a higher note was struck. With more halfway between them, a lower one. */
+  besides: 0.08,
+  /** For that, only tones count of which this much is new. */
+  mostly: 0.4,
+  /** With more than this at its lowest tone alone it was a knock on the wood. */
+  single: 0.65,
+};
+const NEWS_FFT = 2048;
 const FAINT_WINDOW = 1024;
 const FAINT_LOW = 40;
 const FAINT_HISTORY = 12;
@@ -276,7 +331,13 @@ export class Detector {
   private lastWasFaint = false;
   /** A note that seems to gain: decided a few blocks later. */
   private doubt: { before: Float32Array; first: number[]; age: number } | null = null;
-  private pending: { id: number; time: number; stage: number; chord: number; faint?: number[]; treble?: number | null }[] = [];
+  private pending: { id: number; time: number; stage: number; chord: number; faint?: number[]; treble?: number | null; expected?: Float64Array | null }[] = [];
+  /** When strings were struck for certain. */
+  private readonly strokes: number[] = [];
+  private readonly newsFir: Float32Array;
+  /** One sample out of so many is enough for the news. */
+  private readonly newsStep: number;
+  private readonly fft = new FFT(NEWS_FFT);
   private skipping = false;
 
   /** `outputDelay`: seconds the app's sound needs to get out of the speaker, if known to be long. */
@@ -291,6 +352,8 @@ export class Detector {
     this.fir = lowPass(LISTEN_CEILING + 600, 1600, sampleRate);
     this.micLine = new Decimator(this.fir, this.decimation);
     this.refLine = new Decimator(this.fir, this.decimation);
+    this.newsStep = Math.max(1, Math.round(this.halfRate / NEWS.rate));
+    this.newsFir = lowPass(NEWS.ceiling + 100, 500, this.halfRate);
     this.refDelay = new Float32Array(Math.floor(outputDelay * this.halfRate) + 1);
     this.brightMic.tune(BRIGHT.from / this.halfRate);
     this.brightEcho.tune(BRIGHT.from / this.halfRate);
@@ -464,10 +527,11 @@ export class Detector {
       const dull = Math.max(level, brightBefore) < this.brightFloor + BRIGHT.dull && (!ringing || this.candidate.strength > 5);
       if (jump > BRIGHT.confirm || dull) this.attack(this.candidate.time);
       else if (i >= this.candidate.until) this.candidate = null;
-    } else if (audible && jump > TREBLE.onset && level > this.brightDoubt[i % n]! && this.lastClear >= 0 && time - this.lastClear < FAINT.ringing && time - Math.max(this.lastPluck, this.lastLight) > REFRACTORY) {
+    } else if (audible && jump > TREBLE.onset && level > this.brightDoubt[i % n]! && this.lastClear >= 0 && time - this.lastClear < FAINT.ringing && time - this.lastLight > REFRACTORY && time - this.lastPluck > (this.lastWasFaint ? 0.04 : REFRACTORY)) {
       // A light stroke across a ringing chord. Which notes it struck, if any can be told, comes later.
       this.lastLight = time;
-      this.pending.push({ id: ++this.pluckId, time, stage: STAGES.length, chord: 0, faint: [] });
+      this.strokes.push(time);
+      this.pending.push({ id: ++this.pluckId, time, stage: STAGES.length - 1, chord: 0, faint: [] });
     }
   }
 
@@ -475,10 +539,11 @@ export class Detector {
     // What began as a light stroke was the first string of this one.
     this.pending = this.pending.filter((p) => p.faint?.length !== 0 || p.chord > 0 || time - p.time > REFRACTORY);
     this.candidate = null;
+    this.strokes.push(time);
+    this.pending.push({ id: ++this.pluckId, time, stage: 0, chord: 0 });
     this.lastPluck = time;
     this.lastWasFaint = false;
     this.lastClear = time;
-    this.pending.push({ id: ++this.pluckId, time, stage: 0, chord: 0 });
   }
 
   private findFaintAttack() {
@@ -571,9 +636,15 @@ export class Detector {
 
   private reportPlucks(events: DetectorEvent[]) {
     for (const p of this.pending) {
-      if (p.faint && p.treble === undefined && this.now >= p.time + 0.05) p.treble = this.treble(p.time) ?? null;
+      if (p.faint && p.treble === undefined && this.now >= p.time + 0.05) {
+        p.treble = this.treble(p.time) ?? null;
+        if ((p.treble ?? 0) > TREBLE.struck) this.strokes.push(p.time);
+      }
       while (p.stage < STAGES.length && this.now >= p.time + STAGES[p.stage]!.at) {
-        events.push({ ...this.analysePluck(p.id, p.time, p.stage), ...(p.faint ? { faint: p.faint } : {}) });
+        const guard = p.faint ? NEWS.faintGuard : NEWS.guard;
+        if (p.expected === undefined) p.expected = this.expected(p.time - guard);
+        const news = p.expected && this.news(p.expected, p.time, STAGES[p.stage]!.at, guard);
+        events.push({ ...this.analysePluck(p.id, p.time, p.stage), ...(p.faint ? { faint: p.faint } : {}), ...(news ? { news } : {}) });
         p.stage++;
       }
       while (p.chord < CHORD_STAGES.length && this.now >= p.time + CHORD_STAGES[p.chord]!.at) {
@@ -692,6 +763,81 @@ export class Detector {
     };
   }
 
+  /** How the strings that ring at a moment would go on by themselves, for as long as an attack is looked at. */
+  private expected(time: number): Float64Array | null {
+    while (this.strokes.length > 8) this.strokes.shift();
+    // Nothing can be learned from the time before or during an earlier stroke.
+    const known = Math.min(NEWS.most, ...this.strokes.filter((t) => t < time).map((t) => time - t - 0.02));
+    if (known < NEWS.least) return null;
+    const past = this.lowBand(time - known, time);
+    return continued(past, Math.round(past.length * NEWS.order), Math.ceil((0.15 + NEWS.faintGuard) * (this.halfRate / this.newsStep)));
+  }
+
+  /** What an attack added to the strings that rang before it. `expected` starts `guard` seconds before the attack. */
+  private news(expected: Float64Array, time: number, at: number, guard: number): News {
+    const rate = this.halfRate / this.newsStep;
+    const until = time + at - (this.newsFir.length - 1) / 2 / this.halfRate;
+    const real = this.lowBand(time - guard, until);
+    const from = Math.round((guard + 0.012) * rate);
+    const strength = (value: (i: number) => number) => {
+      const re = new Float64Array(NEWS_FFT);
+      const im = new Float64Array(NEWS_FFT);
+      const size = real.length - from;
+      for (let i = 0; i < size; i++) re[i] = value(from + i) * (0.5 - 0.5 * Math.cos((2 * Math.PI * (i + 0.5)) / size));
+      this.fft.forward(re, im);
+      return re.map((v, k) => Math.hypot(v, im[k]!));
+    };
+    const whole = strength((i) => real[i]!).map((v) => v * v);
+    const own = this.lowBand(time - guard, until, this.echoRing);
+    const left = own.some((v) => v !== 0) ? strength((i) => own[i]!) : null;
+    // A tone that merely stopped is not what was expected either, but it no longer sounds.
+    const fresh = strength((i) => real[i]! - expected[i]!).map((v, k) => Math.min(Math.max(0, v - (left ? ECHO_LEFTOVER * left[k]! : 0)) ** 2, whole[k]!));
+    const between = (x: Float64Array, low: number, high: number) => {
+      let sum = 0;
+      for (let k = Math.ceil((low * NEWS_FFT) / rate); k <= (high * NEWS_FFT) / rate; k++) sum += x[k]!;
+      return sum;
+    };
+    const all = between(fresh, 60, NEWS.ceiling) + 1e-12;
+    const share: number[] = [];
+    for (let m = MIN_MIDI; m <= NEWS.top; m++) {
+      const f = midiToFreq(m);
+      let sum = 0;
+      let first = 0;
+      let halfway = 0;
+      const besides = [2, 3, 5].map((every) => ({ every, sum: 0 }));
+      for (let h = 0.5; h * f < NEWS.ceiling - NEWS.width; h += 0.5) {
+        const [low, high] = [h * f - NEWS.width, h * f + NEWS.width];
+        const part = between(fresh, low, high) / all;
+        // Another string that rings on here was not foreseen perfectly either: that is not a tone of the new note.
+        const sure = part * all > NEWS.mostly * between(whole, low, high) ? part : 0;
+        if (h % 1) halfway += sure;
+        else {
+          sum += part;
+          if (h === 1) first = part;
+          for (const b of besides) if (h % b.every) b.sum += sure;
+        }
+      }
+      const other = besides.some((b) => b.sum < NEWS.besides * sum) || halfway > NEWS.besides * sum;
+      share.push(other || first > NEWS.single ? 0 : sum);
+    }
+    return { level: 10 * Math.log10(all / (between(whole, 60, NEWS.ceiling) + 1e-12)), share };
+  }
+
+  /** Only the low notes, at a lower rate. */
+  private lowBand(from: number, to: number, ring = this.ring) {
+    const fir = this.newsFir;
+    const size = Math.round(((to - from) * this.halfRate) / this.newsStep);
+    const start = this.written - Math.round((this.now - from) * this.halfRate) - (fir.length - 1) / 2;
+    const x = this.slice(start, size * this.newsStep + fir.length, ring);
+    const out = new Float64Array(size);
+    for (let i = 0; i < size; i++) {
+      let sum = 0;
+      for (let k = 0; k < fir.length; k++) sum += fir[k]! * x[i * this.newsStep + k]!;
+      out[i] = sum;
+    }
+    return out;
+  }
+
   private frame(): PitchFrame {
     const size = 2048;
     const w = this.latest(size);
@@ -807,9 +953,19 @@ function struck(p: Pluck): number | null {
   return best + MIN_MIDI;
 }
 
+/** Was this low string struck for certain, however loud everything still rings? */
+export function struckAnew(p: Pluck, midi: number): boolean {
+  if (!p.final || !p.news || (p.faint && p.news.level + p.lasting < NEWS.faint)) return false;
+  return (p.news.share[midi - MIN_MIDI] ?? 0) > NEWS.share + NEWS.purer * Math.max(0, NEWS.level - p.news.level);
+}
+
 /** Could this pluck be the note we are waiting for? */
 export function pluckMatches(p: Pluck, midi: number): boolean {
-  if (leftover(p) || !backed(p, midi)) return false;
+  if (leftover(p)) return false;
+  if (struckAnew(p, midi)) return true;
+  // Everything sounds the way it would have without a stroke: strings that ring on, or a knock.
+  if (p.news && p.news.level < NEWS.level && midi <= NEWS.top) return false;
+  if (!backed(p, midi)) return false;
   const i = midi - MIN_MIDI;
   if (i < 0 || i >= p.gained.length) return false;
   // Struck again while it rang just as loudly: nothing new, but this is what sounds.
@@ -821,6 +977,53 @@ export function pluckMatches(p: Pluck, midi: number): boolean {
   if (confirmedPitch(p, 0.75) !== null) return false;
   // Other strings are ringing over it. The first report is too short to trust energy alone.
   return p.stage > 0 && (p.gained[i]! > 0.92 || rooted(p, midi)) && struck(p) === midi;
+}
+
+/** How much of the new sound belongs to this note, 0..1: `gain` is what became louder per semitone from MIN_MIDI up. */
+function explained(gain: number[], midi: number): number {
+  const own = SERIES.map((o) => midi + o - MIN_MIDI).filter((i) => i < gain.length);
+  // Overtones spill over into the semitones beside them. Further up, every semitone is an overtone, which proves nothing.
+  const other = gain.filter((_, i) => i <= midi + SERIES.at(-1)! - MIN_MIDI && !own.some((o) => Math.abs(o - i) <= 1));
+  const mine = own.map((i) => gain[i]!);
+  const sum = mine.reduce((a, g) => a + g, 0);
+  return sum ? ((sum / (sum + other.reduce((a, g) => a + g, 0))) * mine.filter((g) => g > 0).length) / own.length : 0;
+}
+
+/**
+ * A pick brings back overtones that had faded. They must fit this note better than any other string of the
+ * `chord` that rings, and not clearly worse than any other note.
+ */
+function refreshed(p: Pluck, midi: number, chord: number[]): boolean {
+  if (p.stage === 0) return false;
+  // Where every tone is as strong as the next there is nothing but noise.
+  if (p.tones.reduce((sum, t) => sum + t, 0) > 0.3 * p.tones.length) return false;
+  const gain = p.tones.map((t, i) => (t < 0.02 ? 0 : t * Math.log2(Math.min(8, Math.max(1, p.grown[i]!)))));
+  // Strings beating against each other make single overtones swell, but never the whole sound brighter.
+  const swells = [midi, midi + 12].some((m) => p.faint?.includes(m)) && [0, 12].some((o) => p.tones[midi + o - MIN_MIDI]! > 0.04 && p.grown[midi + o - MIN_MIDI]! > 1.5);
+  if (p.faint && p.lasting < 1 && !swells) return false;
+  // Only every second or third overtone came back: that was a higher note.
+  const own = SERIES.map((o) => gain[midi + o - MIN_MIDI] ?? 0);
+  const total = own.reduce((a, g) => a + g, 0);
+  if ([2, 3].some((k) => own.reduce((a, g, i) => ((i + 1) % k ? a + g : a), 0) <= 0.1 * total)) return false;
+  const mine = explained(gain, midi);
+  if (mine < 0.2) return false;
+  for (let m = LOWEST_STRING; m <= HIGHEST_RIVAL; m++) {
+    if (m !== midi && (chord.includes(m) || (m !== midi + 12 && m !== midi + 19)) && explained(gain, m) > mine + (chord.includes(m) ? 0 : 0.15)) return false;
+  }
+  return true;
+}
+
+/**
+ * Could this pluck be the note we are waiting for, if its string already rings with that very note because it
+ * belongs to the `chord` just strummed? Pitch and loudness prove little then, as they were there before. If
+ * `strict`, they are not enough at all.
+ */
+export function struckAgain(p: Pluck, midi: number, chord: number[], strict: boolean): boolean {
+  if (leftover(p)) return false;
+  if (struckAnew(p, midi)) return true;
+  // Nothing was struck, or nothing of what was belongs to this note: another string did it, or the whole chord.
+  if (p.news && midi <= NEWS.top && (p.news.level < NEWS.level || !p.news.share[midi - MIN_MIDI])) return false;
+  return refreshed(p, midi, chord) || (!strict && pluckMatches(p, midi));
 }
 
 /** Were these strings plucked together? */
@@ -971,6 +1174,41 @@ export function pitchOf(x: Float32Array, rate: number, firstPeak = 0.9): { freq:
   const curve = a - 2 * b + c;
   const shift = curve !== 0 ? (0.5 * (a - c)) / curve : 0;
   return { freq: rate / (pick + Math.max(-1, Math.min(1, shift))), clarity: Math.min(1, b) };
+}
+
+/** How a sound made of fading tones would go on: linear prediction with Burg's method. */
+export function continued(x: Float64Array, order: number, length: number): Float64Array {
+  const n = x.length;
+  const ahead = x.slice();
+  const back = x.slice();
+  let c = new Float64Array(order + 1);
+  c[0] = 1;
+  for (let m = 1; m <= order; m++) {
+    let both = 0;
+    let energy = 1e-20;
+    for (let i = m; i < n; i++) {
+      both += ahead[i]! * back[i - 1]!;
+      energy += ahead[i]! ** 2 + back[i - 1]! ** 2;
+    }
+    const k = (-2 * both) / energy;
+    const next = c.slice();
+    for (let i = 1; i <= m; i++) next[i] = c[i]! + k * c[m - i]!;
+    c = next;
+    for (let i = n - 1; i >= m; i--) {
+      const a = ahead[i]!;
+      const b = back[i - 1]!;
+      ahead[i] = a + k * b;
+      back[i] = b + k * a;
+    }
+  }
+  const out = new Float64Array(n + length);
+  out.set(x);
+  for (let i = n; i < out.length; i++) {
+    let sum = 0;
+    for (let k = 1; k <= order; k++) sum -= c[k]! * out[i - k]!;
+    out[i] = sum;
+  }
+  return out.subarray(n);
 }
 
 function levelOf(x: Float32Array) {
